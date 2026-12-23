@@ -1,5 +1,8 @@
 # Open Bloodcast Software
 
+> **Fork de [`obsproject/obs-studio`](https://github.com/obsproject/obs-studio)** — Ce projet est déclaré en tant que fork expérimental d'[OBS Studio](https://github.com/obsproject/obs-studio) (Free and open source software for live streaming and screen recording, [obsproject.com](https://obsproject.com), GNU GPLv2).  
+> *Note : GitHub ne permettant pas de convertir rétroactivement un dépôt existant en fork natif, cette filiation est déclarée ici ainsi que dans la description et les topics du dépôt.*
+
 > **Avertissement — Projet expérimental & recherche uniquement / Experimental & Research-Only Notice**
 >
 > **Open Bloodcast Software** est un prototype **strictement expérimental destiné uniquement à la recherche** (architecture systèmes, compositing GPU sans `unsafe`, et portage expérimental de concepts issus de [`obsproject/obs-studio`](https://github.com/obsproject/obs-studio) vers le langage [Blood](https://github.com/anomalyco/blood)).
