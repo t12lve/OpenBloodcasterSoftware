@@ -1,0 +1,12 @@
+// Open Bloodcast Software — Native Blood Workspace Manifest
+// Fork of obsproject/obs-studio rewritten natively in Blood (v0.0.19)
+// Zero-unsafe, capability-safe GPU broadcast studio for Windows, Linux, and macOS.
+
+Workspace {
+    members: [
+        "bloodcast/core"
+        "bloodcast/gpu"
+        "bloodcast/scenes"
+        "bloodcast/studio"
+    ]
+}

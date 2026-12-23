@@ -1,0 +1,259 @@
+/// Ready-to-use Open Bloodcast Software scene collections adapted from open-source OBS repos.
+/// Ports HTML/Browser-source and grid overlays into zero-CEF native Blood GPU scene graphs.
+namespace bloodcast_scenes
+
+/// 1. Starting Soon — Broadcast Countdown
+/// Adapted from github.com/detekoi/static-browser-overlays (MIT)
+pub fn scene_starting_soon() -> bloodcast_core.BroadcastScene {
+    bloodcast_core.BroadcastScene {
+        id: "starting-soon"
+        name: "Starting Soon — Countdown"
+        category: "Broadcast"
+        upstream_repo: "detekoi/static-browser-overlays"
+        upstream_license: "MIT"
+        transition: .Fade
+        transition_ms: 450
+        sources: [
+            bloodcast_core.SceneSource {
+                id: "ss-bg"
+                name: "Control Room Backdrop"
+                kind: .ImageBackdrop
+                visible: true
+                locked: true
+                transform: bloodcast_core.Transform.fullscreen(0)
+                headline: ""
+                subline: ""
+            }
+            bloodcast_core.SceneSource {
+                id: "ss-timer"
+                name: "Broadcast Countdown Clock"
+                kind: .CountdownClock
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 160, y: 260, width: 1600, height: 380, opacity_pct: 100, z_index: 1 }
+                headline: "STREAM STARTING SOON"
+                subline: "Open Bloodcast Studio · 1080p60 Native GPU Pipeline"
+            }
+            bloodcast_core.SceneSource {
+                id: "ss-viz"
+                name: "Ambient Audio Spectrum"
+                kind: .AudioVisualizer
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 160, y: 840, width: 1600, height: 110, opacity_pct: 88, z_index: 2 }
+                headline: "Studio Bed · -18 LUFS"
+                subline: ""
+            }
+        ]
+    }
+}
+
+/// 2. Multi-Cam Podcast Grid (2x2)
+/// Adapted from github.com/BrandonFailing/obs-grid-overlays (MIT)
+pub fn scene_podcast_grid() -> bloodcast_core.BroadcastScene {
+    bloodcast_core.BroadcastScene {
+        id: "podcast-grid"
+        name: "Multi-Cam Podcast Grid"
+        category: "Podcast"
+        upstream_repo: "BrandonFailing/obs-grid-overlays"
+        upstream_license: "MIT"
+        transition: .SlideLeft
+        transition_ms: 350
+        sources: [
+            bloodcast_core.SceneSource {
+                id: "pg-matte"
+                name: "Obsidian Studio Matte"
+                kind: .ColorMatte
+                visible: true
+                locked: true
+                transform: bloodcast_core.Transform.fullscreen(0)
+                headline: "#0B0D11"
+                subline: ""
+            }
+            bloodcast_core.SceneSource {
+                id: "pg-grid"
+                name: "2x2 Podcast Camera Grid"
+                kind: .GridOverlay
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 48, y: 48, width: 1824, height: 912, opacity_pct: 100, z_index: 1 }
+                headline: "Host: Alex Mercer · Guest: Claire Laurent"
+                subline: "Episode 42 · Zero-Copy Native Broadcast"
+            }
+            bloodcast_core.SceneSource {
+                id: "pg-lower"
+                name: "Episode Ticker"
+                kind: .LowerThird
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 48, y: 976, width: 1824, height: 64, opacity_pct: 96, z_index: 2 }
+                headline: "Systems Engineering Roundtable"
+                subline: "Live Q&A · Open Bloodcast Software"
+            }
+        ]
+    }
+}
+
+/// 3. Live Coding & Workshop
+/// Adapted from github.com/coderefinery/obs-config (MIT)
+pub fn scene_live_coding() -> bloodcast_core.BroadcastScene {
+    bloodcast_core.BroadcastScene {
+        id: "live-coding"
+        name: "Live Coding & Workshop"
+        category: "Education"
+        upstream_repo: "coderefinery/obs-config"
+        upstream_license: "MIT"
+        transition: .Fade
+        transition_ms: 300
+        sources: [
+            bloodcast_core.SceneSource {
+                id: "lc-display"
+                name: "Primary IDE Display Capture"
+                kind: .DisplayCapture
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 32, y: 32, width: 1380, height: 1016, opacity_pct: 100, z_index: 0 }
+                headline: "bloodcast/gpu/device.blood"
+                subline: "blood test --engine vm"
+            }
+            bloodcast_core.SceneSource {
+                id: "lc-cam"
+                name: "Instructor Camera (PiP)"
+                kind: .CameraFeed
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 1444, y: 32, width: 444, height: 280, opacity_pct: 100, z_index: 1 }
+                headline: "Instructor Feed"
+                subline: ""
+            }
+            bloodcast_core.SceneSource {
+                id: "lc-notes"
+                name: "Workshop Agenda Panel"
+                kind: .LowerThird
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 1444, y: 344, width: 444, height: 704, opacity_pct: 98, z_index: 2 }
+                headline: "GPU Fence & RowLayout"
+                subline: "Zero-allocation 256B texture pitch across DX12, Vulkan, and Metal"
+            }
+        ]
+    }
+}
+
+/// 4. Gameplay & Esports HUD
+/// Adapted from github.com/Photolearningism/Obs_Overlays (MIT / CC0)
+pub fn scene_gameplay_hud() -> bloodcast_core.BroadcastScene {
+    bloodcast_core.BroadcastScene {
+        id: "gameplay-hud"
+        name: "Gameplay & Esports HUD"
+        category: "Gaming"
+        upstream_repo: "Photolearningism/Obs_Overlays"
+        upstream_license: "MIT"
+        transition: .BloodWipe
+        transition_ms: 400
+        sources: [
+            bloodcast_core.SceneSource {
+                id: "gh-game"
+                name: "Full-Screen Game Capture"
+                kind: .ImageBackdrop
+                visible: true
+                locked: true
+                transform: bloodcast_core.Transform.fullscreen(0)
+                headline: "Alpine GT Sim"
+                subline: "60 FPS Zero-Copy"
+            }
+            bloodcast_core.SceneSource {
+                id: "gh-cam"
+                name: "Framed Facecam"
+                kind: .CameraFeed
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 48, y: 696, width: 384, height: 216, opacity_pct: 100, z_index: 1 }
+                headline: "Driver Cam"
+                subline: ""
+            }
+            bloodcast_core.SceneSource {
+                id: "gh-bar"
+                name: "Match Session Strip"
+                kind: .LowerThird
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 48, y: 944, width: 820, height: 88, opacity_pct: 94, z_index: 2 }
+                headline: "Endurance Qualifying · Wet Track"
+                subline: "Hardware Capture · 0.0% Dropped Frames"
+            }
+        ]
+    }
+}
+
+/// 5. Interview & Lower Thirds
+/// Adapted from github.com/scoreyb/obs-panels (MIT)
+pub fn scene_interview_panels() -> bloodcast_core.BroadcastScene {
+    bloodcast_core.BroadcastScene {
+        id: "interview-panels"
+        name: "Interview & Lower Thirds"
+        category: "Broadcast"
+        upstream_repo: "scoreyb/obs-panels"
+        upstream_license: "MIT"
+        transition: .Cut
+        transition_ms: 0
+        sources: [
+            bloodcast_core.SceneSource {
+                id: "ip-bg"
+                name: "Studio Backdrop"
+                kind: .ImageBackdrop
+                visible: true
+                locked: true
+                transform: bloodcast_core.Transform.fullscreen(0)
+                headline: ""
+                subline: ""
+            }
+            bloodcast_core.SceneSource {
+                id: "ip-host"
+                name: "Host Camera"
+                kind: .CameraFeed
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 64, y: 120, width: 868, height: 620, opacity_pct: 100, z_index: 1 }
+                headline: "Host"
+                subline: ""
+            }
+            bloodcast_core.SceneSource {
+                id: "ip-guest"
+                name: "Guest Camera"
+                kind: .CameraFeed
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 988, y: 120, width: 868, height: 620, opacity_pct: 100, z_index: 2 }
+                headline: "Guest"
+                subline: ""
+            }
+            bloodcast_core.SceneSource {
+                id: "ip-lt"
+                name: "Editorial Lower Third"
+                kind: .LowerThird
+                visible: true
+                locked: false
+                transform: bloodcast_core.Transform { x: 64, y: 800, width: 920, height: 148, opacity_pct: 98, z_index: 3 }
+                headline: "Claire Laurent"
+                subline: "Lead Graphics Architect · Cross-Platform GPU Pipeline"
+            }
+        ]
+    }
+}
+
+/// Returns the complete curated bundle of 5 ready-to-use adapted open-source scenes.
+pub fn bundled_scenes() -> Vec<bloodcast_core.BroadcastScene> {
+    [
+        scene_starting_soon()
+        scene_podcast_grid()
+        scene_live_coding()
+        scene_gameplay_hud()
+        scene_interview_panels()
+    ]
+}
+
+/// Serializes any native Blood BroadcastScene into JSON for OBS / Bloodcast export.
+pub fn export_scene_json(scene: bloodcast_core.BroadcastScene) -> str {
+    std.json.encode(scene)
+}

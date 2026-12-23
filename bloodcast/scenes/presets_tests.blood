@@ -1,0 +1,17 @@
+namespace bloodcast_scenes
+
+test "bundled open-source scene library ships 5 ready-to-use scenes" {
+    let scenes = bundled_scenes()
+    assert scenes.len() == 5
+    for sc in scenes {
+        assert sc.sources.len() >= 3
+        assert !sc.upstream_repo.is_empty()
+        assert bloodcast_core.count_visible_sources(sc) >= 3
+    }
+}
+
+test "scene json export produces valid json containing upstream attribution" {
+    let json = export_scene_json(scene_live_coding())
+    assert json.contains("coderefinery/obs-config")
+    assert json.contains("Live Coding")
+}

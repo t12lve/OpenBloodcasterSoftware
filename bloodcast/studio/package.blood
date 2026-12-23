@@ -1,0 +1,9 @@
+Package {
+    name: "bloodcast_studio"
+    entry: "bloodcast_studio.main"
+    deps: [
+        Dep { name: "bloodcast_core" }
+        Dep { name: "bloodcast_gpu" }
+        Dep { name: "bloodcast_scenes" }
+    ]
+}

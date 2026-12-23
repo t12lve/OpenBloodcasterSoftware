@@ -1,0 +1,56 @@
+namespace bloodcast_core
+
+test "fullscreen transform initializes 1080p bounds" {
+    let tf = Transform.fullscreen(2)
+    assert tf.width == 1920
+    assert tf.height == 1080
+    assert tf.opacity_pct == 100
+    assert tf.z_index == 2
+}
+
+test "opacity clamping caps values above 100" {
+    assert clamp_opacity(0) == 0
+    assert clamp_opacity(75) == 75
+    assert clamp_opacity(140) == 100
+}
+
+test "count_visible_sources counts only active layers" {
+    let s1 = SceneSource {
+        id: "bg"
+        name: "Control Room Backdrop"
+        kind: .ImageBackdrop
+        visible: true
+        locked: true
+        transform: Transform.fullscreen(0)
+        headline: ""
+        subline: ""
+    }
+    let s2 = SceneSource {
+        id: "lt"
+        name: "Lower Third"
+        kind: .LowerThird
+        visible: false
+        locked: false
+        transform: Transform { x: 80, y: 880, width: 720, height: 120, opacity_pct: 95, z_index: 1 }
+        headline: "Open Bloodcast"
+        subline: "Native GPU Broadcast"
+    }
+    let scene = BroadcastScene {
+        id: "test-scene"
+        name: "Test Scene"
+        category: "Broadcast"
+        upstream_repo: "detekoi/static-browser-overlays"
+        upstream_license: "MIT"
+        transition: .Fade
+        transition_ms: 300
+        sources: [s1, s2]
+    }
+    assert count_visible_sources(scene) == 1
+}
+
+test "audio bus millibel conversion respects mute and range" {
+    assert volume_pct_to_millibels(100, false) == 0
+    assert volume_pct_to_millibels(50, false) == -3000
+    assert volume_pct_to_millibels(80, true) == -6000
+    assert volume_pct_to_millibels(0, false) == -6000
+}

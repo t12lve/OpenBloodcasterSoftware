@@ -1,0 +1,6 @@
+Package {
+    name: "bloodcast_scenes"
+    deps: [
+        Dep { name: "bloodcast_core" }
+    ]
+}

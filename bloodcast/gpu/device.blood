@@ -1,0 +1,161 @@
+/// Native cross-platform GPU management for Open Bloodcast Software.
+/// Implements zero-copy texture layout math (256B D3D12/Vulkan/Metal pitch),
+/// generational Fence tracking, and triple-buffered FrameRing scheduling.
+namespace bloodcast_gpu
+
+/// Required texture row pitch alignment across D3D12, Vulkan, and Metal staging transfers.
+pub const GPU_ROW_ALIGN: u64 = 256
+
+/// Target operating system GPU graphics & capture backend.
+@derive(Copy, Eq, Show, std.Json)
+pub enum GpuBackend {
+    WindowsDx12
+    LinuxVulkan
+    MacosMetal
+}
+
+/// Platform-native zero-copy GPU surface sharing mechanism (no CPU readback).
+@derive(Copy, Eq, Show, std.Json)
+pub enum ZeroCopyHandle {
+    DxgiSharedNtHandle
+    LinuxDmaBufFd
+    MacosIoSurfaceId
+}
+
+/// Native hardware video encoder integrated directly with the GPU swapchain.
+@derive(Copy, Eq, Show, std.Json)
+pub enum HardwareEncoder {
+    NvencHevc
+    AmfAv1
+    QsvHevc
+    VaapiHevc
+    VulkanVideoH265
+    VideoToolboxHevc
+}
+
+/// Checked pitch-linear 2D texture transfer geometry.
+@derive(Copy, Eq, Show)
+pub struct RowLayout {
+    pub width: u64
+    pub height: u64
+    pub bytes_per_pixel: u64
+    pub bytes_per_row: u64
+    pub total_bytes: u64
+}
+
+/// Rounds `value` up to a power-of-two multiple `align`, failing closed on invalid input.
+pub fn align_up(value: u64, align: u64) -> Option<u64> {
+    if align == 0 || (align & (align - 1)) != 0 {
+        return .None
+    }
+    let mask = align - 1
+    if value > std.u64.MAX - mask {
+        return .None
+    }
+    .Some((value + mask) & (std.u64.MAX - mask))
+}
+
+/// Computes an aligned 2D RGBA8/NV12 GPU texture transfer layout.
+pub fn RowLayout.compute(width: u64, height: u64, bytes_per_pixel: u64, row_align: u64) -> Option<RowLayout> {
+    if width == 0 || height == 0 || bytes_per_pixel == 0 {
+        return .None
+    }
+    let raw_row = width * bytes_per_pixel
+    let aligned_row = align_up(raw_row, row_align)?
+    let total = aligned_row * height
+    .Some(RowLayout {
+        width
+        height
+        bytes_per_pixel
+        bytes_per_row: aligned_row
+        total_bytes: total
+    })
+}
+
+/// Exact generational GPU completion fence (safe under out-of-order completion).
+@derive(Copy, Eq, Show)
+pub struct GpuFence {
+    pub epoch: u64
+    pub device_gen: u64
+    pub serial: u64
+}
+
+/// Triple-buffered GPU frame ring preventing CPU overwrites of in-flight command lists.
+@derive(Copy, Eq, Show)
+pub struct FrameRing {
+    pub epoch: u64
+    pub device_gen: u64
+    pub slot_count: u64
+    pub next_serial: u64
+    pub completed_serial: u64
+}
+
+pub fn FrameRing.new(epoch: u64, device_gen: u64, slot_count: u64) -> FrameRing {
+    let slots = if slot_count < 2 { 2 } else { slot_count }
+    FrameRing {
+        epoch
+        device_gen
+        slot_count: slots
+        next_serial: 1
+        completed_serial: 0
+    }
+}
+
+/// Returns how many frames are currently executing on the GPU queue.
+pub fn FrameRing.in_flight(ring: FrameRing) -> u64 {
+    let submitted = ring.next_serial - 1
+    if submitted > ring.completed_serial {
+        submitted - ring.completed_serial
+    } else {
+        0
+    }
+}
+
+/// Acquires the next GPU frame fence if a ring slot is free.
+pub fn FrameRing.acquire(mut ring: FrameRing) -> Option<GpuFence> {
+    if ring.in_flight() >= ring.slot_count {
+        return .None
+    }
+    let fence = GpuFence {
+        epoch: ring.epoch
+        device_gen: ring.device_gen
+        serial: ring.next_serial
+    }
+    ring.next_serial += 1
+    .Some(fence)
+}
+
+/// Retires completed GPU frames up to `fence` when epoch and device_gen match.
+pub fn FrameRing.complete(mut ring: FrameRing, fence: GpuFence) -> bool {
+    if fence.epoch != ring.epoch || fence.device_gen != ring.device_gen {
+        return false
+    }
+    if fence.serial > ring.completed_serial && fence.serial < ring.next_serial {
+        ring.completed_serial = fence.serial
+        return true
+    }
+    false
+}
+
+/// Full native GPU pipeline profile describing a host OS configuration.
+@derive(Eq, Show, std.Json)
+pub struct GpuPipelineSpec {
+    pub backend: GpuBackend
+    pub target_triple: str
+    pub capture_api: str
+    pub graphics_api: str
+    pub zero_copy_handle: ZeroCopyHandle
+    pub default_encoder: HardwareEncoder
+    pub color_space: str
+    pub row_align_bytes: u64
+    pub ring_slots: u64
+}
+
+/// Selects the native GPU pipeline specification for Windows, Linux, or macOS.
+pub fn pipeline_for_backend(backend: GpuBackend) -> GpuPipelineSpec {
+    match backend {
+        .WindowsDx12 => windows_dx12_spec()
+        .LinuxVulkan => linux_vulkan_spec()
+        .MacosMetal => macos_metal_spec()
+    }
+}

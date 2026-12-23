@@ -1,0 +1,24 @@
+/// Linux native Vulkan 1.3 + PipeWire XDG Desktop Portal GPU backend.
+/// Imports Wayland/PipeWire DMA-BUF file descriptors via VK_EXT_external_memory_dma_buf
+/// directly into Vulkan compute/fragment passes and VA-API / Vulkan Video encoders.
+namespace bloodcast_gpu
+
+/// Builds the native Linux Vulkan broadcast compositor specification.
+pub fn linux_vulkan_spec() -> GpuPipelineSpec {
+    GpuPipelineSpec {
+        backend: .LinuxVulkan
+        target_triple: "x86_64-unknown-linux-gnu"
+        capture_api: "PipeWire Stream + XDG ScreenCast Portal (Wayland / X11)"
+        graphics_api: "Vulkan 1.3 (Dynamic Rendering, Timeline Semaphores)"
+        zero_copy_handle: .LinuxDmaBufFd
+        default_encoder: .VaapiHevc
+        color_space: "BT.709 / VK_COLOR_SPACE_HDR10_ST2084_EXT"
+        row_align_bytes: GPU_ROW_ALIGN
+        ring_slots: 3
+    }
+}
+
+/// Validates DMA-BUF multi-plane alignment for Linux Vulkan NV12/RGBA8 imports.
+pub fn linux_dmabuf_stride_valid(stride: u64) -> bool {
+    stride > 0 && (stride % 64) == 0
+}

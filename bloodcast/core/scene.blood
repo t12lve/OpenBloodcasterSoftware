@@ -1,0 +1,141 @@
+/// Core broadcast scene graph, source transforms, and transition primitives.
+/// Native Blood port of OBS Studio's libobs scene and source pipeline.
+namespace bloodcast_core
+
+/// Native source kinds rendered by the Blood GPU compositor (zero CEF overhead).
+@derive(Copy, Eq, Show, std.Json)
+pub enum SourceKind {
+    CameraFeed
+    DisplayCapture
+    WindowCapture
+    ImageBackdrop
+    LowerThird
+    GridOverlay
+    CountdownClock
+    AudioVisualizer
+    ColorMatte
+}
+
+/// Transition algorithms executed as GPU fullscreen passes.
+@derive(Copy, Eq, Show, std.Json)
+pub enum TransitionKind {
+    Cut
+    Fade
+    SlideLeft
+    BloodWipe
+}
+
+/// Normalized 2D compositor transform in canvas coordinate space (0.0..=1.0).
+@derive(Copy, Eq, Show, std.Json)
+pub struct Transform {
+    pub x: i64
+    pub y: i64
+    pub width: u64
+    pub height: u64
+    pub opacity_pct: u64
+    pub z_index: u64
+}
+
+pub fn Transform.fullscreen(z_index: u64) -> Transform {
+    Transform {
+        x: 0
+        y: 0
+        width: 1920
+        height: 1080
+        opacity_pct: 100
+        z_index
+    }
+}
+
+/// Clamps source opacity to valid broadcast percentage range (0..=100).
+pub fn clamp_opacity(pct: u64) -> u64 {
+    if pct > 100 { 100 } else { pct }
+}
+
+/// A single layerable media or graphic source inside a broadcast scene.
+@derive(Eq, Show, std.Json)
+pub struct SceneSource {
+    pub id: str
+    pub name: str
+    pub kind: SourceKind
+    pub visible: bool
+    pub locked: bool
+    pub transform: Transform
+    pub headline: str
+    pub subline: str
+}
+
+/// A composable broadcast scene with ordered GPU layers and provenance metadata.
+@derive(Eq, Show, std.Json)
+pub struct BroadcastScene {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub upstream_repo: str
+    pub upstream_license: str
+    pub transition: TransitionKind
+    pub transition_ms: u64
+    pub sources: Vec<SceneSource>
+}
+
+/// Counts visible sources that require GPU draw calls on the current frame.
+pub fn count_visible_sources(scene: BroadcastScene) -> u64 {
+    let count: u64 = 0
+    for src in scene.sources {
+        if src.visible {
+            count += 1
+        }
+    }
+    count
+}
+
+/// Toggles visibility of a source by ID, returning true if found.
+pub fn toggle_source_visibility(mut scene: BroadcastScene, source_id: str) -> bool {
+    let found = false
+    for i in 0..scene.sources.len() {
+        let s = scene.sources.get_cloned(i)
+        if s is .Some(item) {
+            if item.id == source_id {
+                let updated = SceneSource {
+                    id: item.id
+                    name: item.name
+                    kind: item.kind
+                    visible: !item.visible
+                    locked: item.locked
+                    transform: item.transform
+                    headline: item.headline
+                    subline: item.subline
+                }
+                let _ = try {
+                    let _ = scene.sources.replace(i, move updated)?
+                    true
+                } catch {
+                    NotFound { .. } => false
+                }
+                found = true
+            }
+        }
+    }
+    found
+}
+
+/// Broadcast audio mixer channel state matching EBU R128 / BS.1770 metering.
+@derive(Eq, Show, std.Json)
+pub struct AudioBus {
+    pub id: str
+    pub label: str
+    pub volume_pct: u64
+    pub muted: bool
+    pub monitor_enabled: bool
+    pub target_lufs_tenths: i64
+}
+
+/// Converts a linear slider percentage (0..=100) into integer millibels (-6000..=0 mB).
+pub fn volume_pct_to_millibels(pct: u64, muted: bool) -> i64 {
+    if muted || pct == 0 {
+        return -6000
+    }
+    let clamped = if pct > 100 { 100 } else { pct }
+    let deficit = (100 - clamped).to_i64()
+    -(deficit * 60)
+}

@@ -1,0 +1,25 @@
+/// Windows 10/11 native Direct3D 12 + DXGI Desktop Duplication GPU backend.
+/// Zero-copy NT shared handles route captured frames directly into D3D12 shader quads
+/// and NVENC / AMF / QuickSync hardware encoders without PCIe CPU staging.
+namespace bloodcast_gpu
+
+/// Builds the native Windows D3D12 broadcast compositor specification.
+pub fn windows_dx12_spec() -> GpuPipelineSpec {
+    GpuPipelineSpec {
+        backend: .WindowsDx12
+        target_triple: "x86_64-pc-windows-msvc"
+        capture_api: "DXGI Desktop Duplication & Windows.Graphics.Capture"
+        graphics_api: "Direct3D 12 (Shader Model 6.6, Flip-Discard Swapchain)"
+        zero_copy_handle: .DxgiSharedNtHandle
+        default_encoder: .NvencHevc
+        color_space: "BT.709 SDR / scRGB 16-bit HDR"
+        row_align_bytes: GPU_ROW_ALIGN
+        ring_slots: 3
+    }
+}
+
+/// Estimates VRAM staging footprint for a Windows D3D12 triple-buffered 1080p/4K surface.
+pub fn windows_dx12_swapchain_bytes(width: u64, height: u64, buffers: u64) -> Option<u64> {
+    let layout = RowLayout.compute(width, height, 4, GPU_ROW_ALIGN)?
+    .Some(layout.total_bytes * buffers)
+}

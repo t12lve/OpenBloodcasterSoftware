@@ -1,0 +1,6 @@
+Package {
+    name: "bloodcast_gpu"
+    deps: [
+        Dep { name: "bloodcast_core" }
+    ]
+}

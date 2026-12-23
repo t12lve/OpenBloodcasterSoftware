@@ -1,0 +1,8 @@
+{
+  "name": "Open Bloodcast Software",
+  "description": "An open-source OBS Studio fork written natively in Blood with cross-platform Windows DX12, Linux Vulkan, and macOS Metal GPU compositing and ready-to-use adapted open-source broadcast scenes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

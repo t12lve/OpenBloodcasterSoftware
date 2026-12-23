@@ -1,0 +1,24 @@
+/// macOS 15+ Apple Silicon native Metal 3 + ScreenCaptureKit GPU backend.
+/// Binds ScreenCaptureKit CMSampleBuffer IOSurface planes directly as zero-copy
+/// MTLTexture views on unified memory and streams into Apple VideoToolbox hardware.
+namespace bloodcast_gpu
+
+/// Builds the native macOS Metal broadcast compositor specification.
+pub fn macos_metal_spec() -> GpuPipelineSpec {
+    GpuPipelineSpec {
+        backend: .MacosMetal
+        target_triple: "aarch64-apple-darwin"
+        capture_api: "ScreenCaptureKit (SCStream, Unified Memory IOSurface)"
+        graphics_api: "Metal 3 (MSL 3.x, MTLSharedEvent, Triple-Buffered CAMetalLayer)"
+        zero_copy_handle: .MacosIoSurfaceId
+        default_encoder: .VideoToolboxHevc
+        color_space: "Display P3 / BT.709 / EDR Linear"
+        row_align_bytes: GPU_ROW_ALIGN
+        ring_slots: 3
+    }
+}
+
+/// Checks whether an Apple Silicon unified-memory IOSurface tile stride is 64-byte aligned.
+pub fn macos_iosurface_aligned(bytes_per_row: u64) -> bool {
+    bytes_per_row > 0 && (bytes_per_row % 64) == 0
+}

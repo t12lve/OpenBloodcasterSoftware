@@ -1,0 +1,56 @@
+namespace bloodcast_gpu
+
+test "align_up rounds 1920px RGBA rows to 256-byte GPU pitch" {
+    // 1920 * 4 = 7680 bytes, already divisible by 256
+    assert align_up(7680, GPU_ROW_ALIGN) == .Some(7680)
+    // 1280 * 4 = 5120 bytes -> 5120
+    assert align_up(5120, GPU_ROW_ALIGN) == .Some(5120)
+    // 1366 * 4 = 5464 bytes -> rounds up to 5632 (22 * 256)
+    assert align_up(5464, GPU_ROW_ALIGN) == .Some(5632)
+    // Invalid non-power-of-two alignment fails closed
+    assert align_up(100, 3) == .None
+}
+
+test "RowLayout computes exact 1080p RGBA8 texture bytes" {
+    let layout = RowLayout.compute(1920, 1080, 4, GPU_ROW_ALIGN)
+    assert layout is .Some(l) && l.bytes_per_row == 7680 && l.total_bytes == 8_294_400
+}
+
+test "FrameRing enforces triple-buffer backpressure and generational fence safety" {
+    let ring = FrameRing.new(1, 7, 3)
+    let f1 = ring.acquire()
+    let f2 = ring.acquire()
+    let f3 = ring.acquire()
+    let f4 = ring.acquire()
+
+    assert f1 is .Some(_)
+    assert f2 is .Some(_)
+    assert f3 is .Some(_)
+    // 4th frame must wait until GPU retires an in-flight slot
+    assert f4 == .None
+    assert ring.in_flight() == 3
+
+    // Stale fence from old epoch is rejected safely
+    let stale = GpuFence { epoch: 0, device_gen: 7, serial: 1 }
+    assert !ring.complete(stale)
+
+    // Completing fence 2 retires slots 1 and 2 atomically
+    if f2 is .Some(valid_fence) {
+        assert ring.complete(valid_fence)
+    }
+    assert ring.in_flight() == 1
+    assert ring.acquire() is .Some(_)
+}
+
+test "cross-platform GPU backend specs match Windows, Linux, and macOS targets" {
+    let win = pipeline_for_backend(.WindowsDx12)
+    let lin = pipeline_for_backend(.LinuxVulkan)
+    let mac = pipeline_for_backend(.MacosMetal)
+
+    assert win.zero_copy_handle == .DxgiSharedNtHandle
+    assert lin.zero_copy_handle == .LinuxDmaBufFd
+    assert mac.zero_copy_handle == .MacosIoSurfaceId
+    assert windows_dx12_swapchain_bytes(1920, 1080, 3) == .Some(24_883_200)
+    assert linux_dmabuf_stride_valid(7680)
+    assert macos_iosurface_aligned(7680)
+}
