@@ -1,0 +1,256 @@
+/// Authentic OBS Studio Yami dark workstation palette and per-frame style helpers.
+namespace bloodcast_ui
+
+// --- OBS Yami Surfaces ---
+pub fn col_window_bg() -> ui.Color { ui.Color.from_rgb(0x1D2028u32, 1.0) }
+pub fn col_stage_well() -> ui.Color { ui.Color.from_rgb(0x15171Du32, 1.0) }
+pub fn col_canvas_black() -> ui.Color { ui.Color.from_rgb(0x000000u32, 1.0) }
+pub fn col_dock_bg() -> ui.Color { ui.Color.from_rgb(0x272B36u32, 1.0) }
+pub fn col_dock_header() -> ui.Color { ui.Color.from_rgb(0x21242Eu32, 1.0) }
+pub fn col_bar_bg() -> ui.Color { ui.Color.from_rgb(0x222530u32, 1.0) }
+pub fn col_control_bg() -> ui.Color { ui.Color.from_rgb(0x323746u32, 1.0) }
+pub fn col_control_hover() -> ui.Color { ui.Color.from_rgb(0x3D4355u32, 1.0) }
+pub fn col_control_press() -> ui.Color { ui.Color.from_rgb(0x282C38u32, 1.0) }
+pub fn col_list_bg() -> ui.Color { ui.Color.from_rgb(0x1D2029u32, 1.0) }
+pub fn col_row_hover() -> ui.Color { ui.Color.from_rgb(0x2C3140u32, 1.0) }
+pub fn col_row_selected() -> ui.Color { ui.Color.from_rgb(0x284CB8u32, 1.0) }
+pub fn col_row_selected_hover() -> ui.Color { ui.Color.from_rgb(0x335BD1u32, 1.0) }
+pub fn col_border() -> ui.Color { ui.Color.from_rgb(0x383E4Fu32, 1.0) }
+pub fn col_border_subtle() -> ui.Color { ui.Color.from_rgb(0x2D3240u32, 1.0) }
+pub fn col_menu_bg() -> ui.Color { ui.Color.from_rgb(0x252934u32, 1.0) }
+
+// --- Typography Inks ---
+pub fn col_text() -> ui.Color { ui.Color.from_rgb(0xF0F2F5u32, 1.0) }
+pub fn col_text_secondary() -> ui.Color { ui.Color.from_rgb(0xB4BAC7u32, 1.0) }
+pub fn col_text_muted() -> ui.Color { ui.Color.from_rgb(0x7A8294u32, 1.0) }
+
+// --- Broadcast Semantic Colors ---
+pub fn col_accent() -> ui.Color { ui.Color.from_rgb(0x3C6EF2u32, 1.0) }
+pub fn col_live() -> ui.Color { ui.Color.from_rgb(0xC82333u32, 1.0) }
+pub fn col_live_hover() -> ui.Color { ui.Color.from_rgb(0xDC2626u32, 1.0) }
+pub fn col_live_press() -> ui.Color { ui.Color.from_rgb(0x9E1B28u32, 1.0) }
+pub fn col_live_soft() -> ui.Color { ui.Color.from_rgb(0x471B22u32, 1.0) }
+pub fn col_rec() -> ui.Color { ui.Color.from_rgb(0xD97706u32, 1.0) }
+pub fn col_rec_soft() -> ui.Color { ui.Color.from_rgb(0x422F16u32, 1.0) }
+pub fn col_rec_text() -> ui.Color { ui.Color.from_rgb(0xFCD34Du32, 1.0) }
+pub fn col_ok() -> ui.Color { ui.Color.from_rgb(0x22C55Eu32, 1.0) }
+pub fn col_ok_soft() -> ui.Color { ui.Color.from_rgb(0x183827u32, 1.0) }
+pub fn col_ok_text() -> ui.Color { ui.Color.from_rgb(0x86EFACu32, 1.0) }
+pub fn col_preview() -> ui.Color { ui.Color.from_rgb(0x3B82F6u32, 1.0) }
+pub fn col_warn() -> ui.Color { ui.Color.from_rgb(0xEAB308u32, 1.0) }
+pub fn col_crop() -> ui.Color { ui.Color.from_rgb(0x22C55Eu32, 1.0) }
+
+// --- Fonts ---
+pub fn font_ui(pt: f32) -> ui.Font {
+    ui.Font { size_pt: pt, face: ui.FACE_REGULAR, explicit_face: true }
+}
+
+pub fn font_semibold(pt: f32) -> ui.Font {
+    ui.Font { size_pt: pt, face: ui.FACE_SEMIBOLD, explicit_face: true }
+}
+
+pub fn font_bold(pt: f32) -> ui.Font {
+    ui.Font { size_pt: pt, face: ui.FACE_BOLD, explicit_face: true }
+}
+
+pub fn font_mono(pt: f32) -> ui.Font {
+    ui.Font { size_pt: pt, face: ui.FACE_TABULAR_MONO, explicit_face: true, tabular_digits: true }
+}
+
+pub fn font_mono_center(pt: f32) -> ui.Font {
+    ui.Font { size_pt: pt, face: ui.FACE_TABULAR_MONO, explicit_face: true, tabular_digits: true, align: .Center }
+}
+
+pub fn font_ui_center(pt: f32) -> ui.Font {
+    ui.Font { size_pt: pt, face: ui.FACE_REGULAR, explicit_face: true, align: .Center }
+}
+
+pub fn font_semibold_center(pt: f32) -> ui.Font {
+    ui.Font { size_pt: pt, face: ui.FACE_SEMIBOLD, explicit_face: true, align: .Center }
+}
+
+pub fn font_bold_center(pt: f32) -> ui.Font {
+    ui.Font { size_pt: pt, face: ui.FACE_BOLD, explicit_face: true, align: .Center }
+}
+
+// --- Per-Frame Style Constructors ---
+pub fn style_text(pt: f32, color: ui.Color) -> ui.Style {
+    ui.Style { color: .Some(color), font: font_ui(pt) }
+}
+
+pub fn style_heading(pt: f32, color: ui.Color) -> ui.Style {
+    ui.Style { color: .Some(color), font: font_semibold(pt) }
+}
+
+pub fn style_mono(pt: f32, color: ui.Color) -> ui.Style {
+    ui.Style { color: .Some(color), font: font_mono(pt) }
+}
+
+pub fn style_dock() -> ui.Style {
+    ui.Style {
+        bg: .Some(col_dock_bg())
+        border: .Some(col_border())
+        border_w: 1.0
+        radius: 4.0
+        clip_children: true
+    }
+}
+
+pub fn style_dock_header() -> ui.Style {
+    ui.Style {
+        bg: .Some(col_dock_header())
+        pad: ui.Insets.xy(10.0, 5.0)
+    }
+}
+
+pub fn style_list_well() -> ui.Style {
+    ui.Style {
+        bg: .Some(col_list_bg())
+        pad: ui.Insets.all(3.0)
+        clip_children: true
+    }
+}
+
+pub fn style_list_row(selected: bool) -> ui.Style {
+    if selected {
+        ui.Style {
+            bg: .Some(col_row_selected())
+            hover_bg: .Some(col_row_selected_hover())
+            pressed_bg: .Some(col_row_selected())
+            radius: 3.0
+            pad: ui.Insets.xy(6.0, 3.0)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(col_row_hover())
+            pressed_bg: .Some(col_control_bg())
+            radius: 3.0
+            pad: ui.Insets.xy(6.0, 3.0)
+        }
+    }
+}
+
+pub fn style_tool_btn(active: bool) -> ui.Style {
+    if active {
+        ui.Style {
+            bg: .Some(col_row_selected())
+            hover_bg: .Some(col_row_selected_hover())
+            pressed_bg: .Some(col_row_selected())
+            border: .Some(col_accent())
+            border_w: 1.0
+            color: .Some(col_text())
+            font: font_ui_center(12.0)
+            radius: 3.0
+            pad: ui.Insets.xy(6.0, 3.0)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(col_control_bg())
+            hover_bg: .Some(col_control_hover())
+            pressed_bg: .Some(col_control_press())
+            border: .Some(col_border())
+            border_w: 1.0
+            color: .Some(col_text())
+            font: font_ui_center(12.0)
+            radius: 3.0
+            pad: ui.Insets.xy(6.0, 3.0)
+        }
+    }
+}
+
+pub fn style_icon_btn_box(active: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(if active { col_row_selected() } else { col_control_bg() })
+        hover_bg: .Some(if active { col_row_selected_hover() } else { col_control_hover() })
+        pressed_bg: .Some(col_control_press())
+        border: .Some(if active { col_accent() } else { col_border_subtle() })
+        border_w: 1.0
+        radius: 3.0
+    }
+}
+
+pub fn style_ghost_icon_box(active: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(if active { col_control_bg() } else { ui.Color.clear() })
+        hover_bg: .Some(col_control_hover())
+        pressed_bg: .Some(col_control_press())
+        radius: 3.0
+    }
+}
+
+pub fn style_control_btn(active: bool, accent: ui.Color, soft: ui.Color, ink: ui.Color) -> ui.Style {
+    if active {
+        ui.Style {
+            bg: .Some(soft)
+            hover_bg: .Some(soft)
+            pressed_bg: .Some(soft)
+            border: .Some(accent)
+            border_w: 1.0
+            color: .Some(ink)
+            font: font_ui_center(12.5)
+            radius: 4.0
+            pad: ui.Insets.xy(10.0, 4.0)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(col_control_bg())
+            hover_bg: .Some(col_control_hover())
+            pressed_bg: .Some(col_control_press())
+            border: .Some(col_border())
+            border_w: 1.0
+            color: .Some(col_text())
+            font: font_ui_center(12.5)
+            radius: 4.0
+            pad: ui.Insets.xy(10.0, 4.0)
+        }
+    }
+}
+
+pub fn style_primary_btn(active: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(if active { col_live_hover() } else { col_row_selected() })
+        hover_bg: .Some(if active { col_live() } else { col_row_selected_hover() })
+        pressed_bg: .Some(if active { col_live_press() } else { col_row_selected() })
+        border: .Some(if active { col_live_hover() } else { col_accent() })
+        border_w: 1.0
+        color: .Some(col_text())
+        font: font_ui_center(12.5)
+        radius: 4.0
+        pad: ui.Insets.xy(10.0, 4.0)
+    }
+}
+
+pub fn style_menu_trigger(open: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(if open { col_row_selected() } else { ui.Color.clear() })
+        hover_bg: .Some(if open { col_row_selected() } else { col_control_bg() })
+        pressed_bg: .Some(col_row_selected())
+        color: .Some(col_text())
+        font: font_ui(12.0)
+        radius: 3.0
+        pad: ui.Insets.xy(8.0, 3.0)
+    }
+}
+
+pub fn style_menu_item(destructive: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(if destructive { col_live_soft() } else { col_row_selected() })
+        pressed_bg: .Some(col_row_selected())
+        radius: 3.0
+        pad: ui.Insets.xy(10.0, 5.0)
+    }
+}
+
+pub fn style_field() -> ui.Style {
+    ui.Style {
+        bg: .Some(col_list_bg())
+        border: .Some(col_border())
+        border_w: 1.0
+        color: .Some(col_text())
+        font: font_ui(12.0)
+        radius: 3.0
+        pad: ui.Insets.xy(8.0, 5.0)
+    }
+}

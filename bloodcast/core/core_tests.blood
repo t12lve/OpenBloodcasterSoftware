@@ -53,4 +53,98 @@ test "audio bus millibel conversion respects mute and range" {
     assert volume_pct_to_millibels(50, false) == -3000
     assert volume_pct_to_millibels(80, true) == -6000
     assert volume_pct_to_millibels(0, false) == -6000
+    assert format_db_label(100, false) == "0.0 dB"
+    assert format_db_label(50, false) == "-30.0 dB"
+    assert format_db_label(80, true) == "-inf dB"
+    assert format_timecode(0) == "00:00:00"
+    assert format_timecode(3665) == "01:01:05"
+}
+
+test "scene source add, lock, reorder, update, and remove preserve z-order" {
+    let scene = BroadcastScene {
+        id: "studio"
+        name: "Studio"
+        category: "Broadcast"
+        upstream_repo: "obsproject/obs-studio"
+        upstream_license: "GPL-2.0"
+        transition: .Fade
+        transition_ms: 300
+        sources: []
+    }
+    assert add_source(mut scene, "s1", "Backdrop", .ImageBackdrop, "", "")
+    assert add_source(mut scene, "s2", "Main Cam", .CameraFeed, "Host", "")
+    assert !add_source(mut scene, "s2", "Duplicate", .CameraFeed, "", "")
+    assert scene.sources.len() == 2
+
+    assert toggle_source_lock(mut scene, "s2")
+    assert scene.sources[1].locked
+
+    assert reorder_source(mut scene, "s1", true)
+    assert scene.sources[1].id == "s1"
+    assert scene.sources[1].transform.z_index == 1
+    assert scene.sources[0].id == "s2"
+    assert scene.sources[0].transform.z_index == 0
+
+    assert update_source_props(
+        mut scene,
+        "s2",
+        SourcePropsPatch { name: "Host Camera", headline: "Alex", subline: "Live", opacity_pct: 140 },
+    )
+    assert scene.sources[0].name == "Host Camera"
+    assert scene.sources[0].transform.opacity_pct == 100
+
+    assert remove_source(mut scene, "s2")
+    assert scene.sources.len() == 1
+    assert scene.sources[0].id == "s1"
+    assert scene.sources[0].transform.z_index == 0
+}
+
+test "audio mixer mutations and VU meter respond to real peaks, mute, and gain" {
+    let buses = default_audio_buses()
+    assert buses.len() == 2
+    // Silent by default when no audio signal is present
+    assert compute_meter_level(buses[0], 2, 0) == 0.0
+    assert set_audio_bus_peaks(mut buses, "desktop-audio", 80, 60)
+    assert set_audio_bus_volume(mut buses, "desktop-audio", 50)
+    assert buses[0].volume_pct == 50
+    assert compute_meter_level(buses[0], 2, 0) > 0.35
+    assert compute_meter_level(buses[0], 2, 1) > 0.25
+
+    assert toggle_audio_bus_mute(mut buses, "desktop-audio")
+    assert buses[0].muted
+    assert compute_meter_level(buses[0], 2, 0) == 0.0
+
+    assert toggle_audio_bus_monitor(mut buses, "desktop-audio")
+    assert buses[0].monitor_enabled
+    assert toggle_audio_bus_mono(mut buses, "desktop-audio")
+    assert buses[0].mono
+    assert step_audio_bus_sync(mut buses, "desktop-audio", 120)
+    assert buses[0].sync_offset_ms == 120
+    assert toggle_audio_bus_track(mut buses, "desktop-audio", 2u8)
+    assert (buses[0].tracks_mask & 2u8) == 0u8
+}
+
+test "OBS transform helpers and hit_test_source operate in 1920x1080 space" {
+    let tf = Transform { x: 200, y: 150, width: 640, height: 360, opacity_pct: 100, z_index: 1 }
+    let fitted = fit_transform_to_canvas(tf)
+    assert fitted.width == 1920 && fitted.height == 1080 && fitted.x == 0 && fitted.y == 0
+
+    let centered = center_transform_on_canvas(tf)
+    assert centered.x == 640 && centered.y == 360
+
+    let scene = BroadcastScene {
+        id: "s"
+        name: "Scene"
+        category: "OBS"
+        upstream_repo: "obsproject/obs-studio"
+        upstream_license: "GPL-2.0"
+        transition: .Fade
+        transition_ms: 300
+        sources: []
+    }
+    assert add_source(mut scene, "c1", "Color Source", .ColorMatte, "", "")
+    assert add_source(mut scene, "a1", "Mic", .AudioInputCapture, "", "")
+    assert count_visible_sources(scene) == 1
+    assert hit_test_source(scene, 700, 400) == .Some("c1")
+    assert hit_test_source(scene, 10, 10) == .None
 }

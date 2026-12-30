@@ -1,0 +1,530 @@
+/// Authentic OBS Studio bottom docks (Scenes, Sources, Audio Mixer, Scene Transitions,
+/// Controls, optional Stats) with pure-Blood GPU SVG icons and OBS Status Bar.
+namespace bloodcast_ui
+
+priv fn draw_dock_header(mut v: ui.View<Msg>, title: str, right_hint: str) {
+    v.row("dock_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, justify: .SpaceBetween, align: .Center, style: v.style(style_dock_header()) }) { mut v =>
+        v.text("title", title, v.style(style_heading(11.0, col_text())))
+        if !right_hint.is_empty() {
+            v.text("hint", right_hint, v.style(style_mono(9.5, col_text_muted())))
+        }
+    }
+}
+
+priv fn draw_scenes_dock(s: StudioState, mut v: ui.View<Msg>, dock_h: f32) {
+    let list_h = dock_h - 56.0
+    let sel_count = s.selected_scene_ids.len()
+    let hint = if sel_count > 1 { "${sel_count}/${s.scenes.len()} sel" } else { "" }
+    v.col("dock_scenes", ui.Box { w: .Fill, h: .Fill, style: v.style(style_dock()) }) { mut v =>
+        draw_dock_header(mut v, "Scenes", hint)
+        v.scroll("scenes_scroll", ui.Box { w: .Fill, h: .Fixed { pt: list_h }, gap: 2.0, style: v.style(style_list_well()) }) { mut v =>
+            let row_txt_st = v.style(style_text(11.5, col_text()))
+            let tag_prog_st = v.style(style_mono(9.5, col_live_hover()))
+            let tag_prev_st = v.style(style_mono(9.5, col_ok_text()))
+            for i in 0..s.scenes.len() {
+                if s.scenes.get_cloned(i) is .Some(sc) {
+                    let is_sel = s.is_scene_selected(sc.id)
+                    let idx_copy = i
+                    v.stack("sc_${sc.id}", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 } }) { mut v =>
+                        v.button_box("bg", "", .Fill, .Fill, v.style(style_list_row(is_sel)), .Noop)
+                        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+                            match ev.kind {
+                                .Down { button: .Left, .. } => {
+                                    let toggle = ev.mods.ctrl || ev.mods.cmd
+                                    let range = ev.mods.shift
+                                    .Send(.ClickScene { idx: idx_copy, toggle, range })
+                                }
+                                .Down { button: .Right, .. } => {
+                                    .Send(.OpenContextMenu { menu: .Scene, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y })
+                                }
+                                _ => .Pass
+                            }
+                        }
+                        v.row("ov", ui.Box {
+                            w: .Fill
+                            h: .Fill
+                            justify: .SpaceBetween
+                            align: .Center
+                            pad: ui.Insets.xy(6.0, 0.0)
+                        }) { mut v =>
+                            v.decorative()
+                            v.row("lhs", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                svg_icon(mut v, "ic", .Layers, 13.0, if is_sel { col_text() } else { col_text_muted() })
+                                v.text("name", sc.name, row_txt_st)
+                            }
+                            if s.studio_mode {
+                                if i == s.program_idx {
+                                    v.text("tag", "PGM", tag_prog_st)
+                                } else if i == s.preview_idx {
+                                    v.text("tag", "PRV", tag_prev_st)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+            match ev.kind {
+                .Down { button: .Right, .. } => .Send(.OpenContextMenu { menu: .Scene, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y })
+                _ => .Pass
+            }
+        }
+        v.row("scenes_tb", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, align: .Center, pad: ui.Insets.xy(5.0, 3.0) }) { mut v =>
+            svg_icon_button(mut v, "sc_add", .Plus, 24.0, 22.0, 13.0, col_text(), false, true, .AddScene)
+            svg_icon_button(mut v, "sc_rem", .Minus, 24.0, 22.0, 13.0, col_text(), false, true, .RemoveScene)
+            svg_icon_button(mut v, "sc_dup", .Copy, 24.0, 22.0, 13.0, col_text_secondary(), false, true, .DuplicateScene)
+            svg_icon_button(mut v, "sc_ren", .Pencil, 24.0, 22.0, 13.0, col_text_secondary(), false, true, .OpenRename { target: .Scene })
+            svg_icon_button(mut v, "sc_up", .ChevronUp, 24.0, 22.0, 13.0, col_text_secondary(), false, true, .MoveScene { up: true })
+            svg_icon_button(mut v, "sc_dn", .ChevronDown, 24.0, 22.0, 13.0, col_text_secondary(), false, true, .MoveScene { up: false })
+        }
+    }
+}
+
+priv fn draw_sources_dock(s: StudioState, mut v: ui.View<Msg>, dock_h: f32) {
+    let list_h = dock_h - 56.0
+    let active_opt = s.active_scene()
+    let total = if active_opt is .Some(sc) { sc.sources.len() } else { 0 }
+    let sel_count = s.selected_source_ids.len()
+    let hint = if sel_count > 1 { "${sel_count}/${total} sel" } else { "" }
+    v.col("dock_sources", ui.Box { w: .Fill, h: .Fill, style: v.style(style_dock()) }) { mut v =>
+        draw_dock_header(mut v, "Sources", hint)
+        v.scroll("sources_scroll", ui.Box { w: .Fill, h: .Fixed { pt: list_h }, gap: 2.0, style: v.style(style_list_well()) }) { mut v =>
+            if active_opt is .Some(sc) {
+                if sc.sources.len() == 0 {
+                    v.col("empty_src", ui.Box { w: .Fill, h: .Fixed { pt: 60.0 }, align: .Center, justify: .SpaceAround }) { mut v =>
+                        v.text("e1", "No sources", v.style(style_text(11.0, col_text_muted())))
+                    }
+                } else {
+                    let txt_vis = v.style(style_text(11.5, col_text()))
+                    let txt_hid = v.style(style_text(11.5, col_text_muted()))
+                    let count = sc.sources.len()
+                    let step: u64 = 0
+                    while step < count {
+                        let rev_i = count - 1 - step
+                        if sc.sources.get_cloned(rev_i) is .Some(src) {
+                            let is_sel = s.is_source_selected(src.id)
+                            let sid_sel = src.id.clone()
+                            let sid_vis = src.id.clone()
+                            let sid_lck = src.id.clone()
+                            v.stack("src_${src.id}", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 } }) { mut v =>
+                                v.button_box("bg", "", .Fill, .Fill, v.style(style_list_row(is_sel)), .Noop)
+                                v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+                                    match ev.kind {
+                                        .Down { button: .Left, clicks } => {
+                                            if clicks >= 2u32 && !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.shift {
+                                                .Send(.OpenSourcePropsFor { id: sid_sel.clone() })
+                                            } else {
+                                                let toggle = ev.mods.ctrl || ev.mods.cmd
+                                                let range = ev.mods.shift
+                                                .Send(.ClickSource { id: sid_sel.clone(), toggle, range })
+                                            }
+                                        }
+                                        .Down { button: .Right, .. } => {
+                                            .Send(.OpenContextMenu { menu: .Source, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y })
+                                        }
+                                        _ => .Pass
+                                    }
+                                }
+                                v.row("ov", ui.Box {
+                                    w: .Fill
+                                    h: .Fill
+                                    gap: 4.0
+                                    justify: .SpaceBetween
+                                    align: .Center
+                                    pad: ui.Insets.xy(6.0, 0.0)
+                                }) { mut v =>
+                                    v.row("pick", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                        v.decorative()
+                                        svg_icon(mut v, "kic", icon_for_source_kind(src.kind), 13.0, if src.visible { col_text_secondary() } else { col_text_muted() })
+                                        v.text("nm", src.name, if src.visible { txt_vis } else { txt_hid })
+                                    }
+                                    v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                                        svg_icon_button(
+                                            mut v,
+                                            "vis",
+                                            if src.visible { .Eye } else { .EyeOff },
+                                            22.0,
+                                            20.0,
+                                            13.0,
+                                            if src.visible { col_text() } else { col_text_muted() },
+                                            false,
+                                            true,
+                                            .ToggleSourceVis { id: sid_vis },
+                                        )
+                                        svg_icon_button(
+                                            mut v,
+                                            "lck",
+                                            if src.locked { .Lock } else { .Unlock },
+                                            22.0,
+                                            20.0,
+                                            13.0,
+                                            if src.locked { col_accent() } else { col_text_muted() },
+                                            false,
+                                            true,
+                                            .ToggleSourceLock { id: sid_lck },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        step += 1
+                    }
+                }
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+            match ev.kind {
+                .Down { button: .Right, .. } => .Send(.OpenContextMenu { menu: .Source, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y })
+                _ => .Pass
+            }
+        }
+        v.row("sources_tb", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, align: .Center, pad: ui.Insets.xy(5.0, 3.0) }) { mut v =>
+            svg_icon_button(mut v, "src_add", .Plus, 24.0, 22.0, 13.0, col_text(), false, true, .OpenAddSource)
+            svg_icon_button(mut v, "src_del", .Minus, 24.0, 22.0, 13.0, col_text(), false, true, .DeleteSelectedSource)
+            svg_icon_button(mut v, "src_props", .Settings, 24.0, 22.0, 13.0, col_text_secondary(), false, true, .OpenSourceProps)
+            svg_icon_button(mut v, "src_flt", .Sliders, 24.0, 22.0, 13.0, col_text_secondary(), false, true, .OpenSourceFilters)
+            svg_icon_button(mut v, "src_up", .ChevronUp, 24.0, 22.0, 13.0, col_text_secondary(), false, true, .MoveSource { up: true })
+            svg_icon_button(mut v, "src_dn", .ChevronDown, 24.0, 22.0, 13.0, col_text_secondary(), false, true, .MoveSource { up: false })
+        }
+    }
+}
+
+priv fn draw_obs_vu_bar(mut v: ui.View<Msg>, key: str, width: f32, level: f32) {
+    let clamped = if level < 0.0 { 0.0 } else if level > 1.0 { 1.0 } else { level }
+    let z_green = width * 0.66
+    let z_yellow = width * 0.85
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 4.0 } }) { mut v =>
+        // OBS inactive 3-zone dark background track (green / yellow / red)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, z_green, 4.0), fill: ui.Color.from_rgb(0x1B3524u32, 1.0) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(z_green, 0.0, z_yellow - z_green, 4.0), fill: ui.Color.from_rgb(0x3B3418u32, 1.0) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(z_yellow, 0.0, width - z_yellow, 4.0), fill: ui.Color.from_rgb(0x3B1B20u32, 1.0) })
+        // Active signal fill ONLY when real peak > 0.0
+        let fill_w = width * clamped
+        if fill_w > 0.5 {
+            let g_w = if fill_w < z_green { fill_w } else { z_green }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, g_w, 4.0), fill: ui.Color.from_rgb(0x22C55Eu32, 1.0) })
+            if fill_w > z_green {
+                let y_end = if fill_w < z_yellow { fill_w } else { z_yellow }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(z_green, 0.0, y_end - z_green, 4.0), fill: ui.Color.from_rgb(0xEAB308u32, 1.0) })
+            }
+            if fill_w > z_yellow {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(z_yellow, 0.0, fill_w - z_yellow, 4.0), fill: ui.Color.from_rgb(0xEF4444u32, 1.0) })
+            }
+        }
+    }
+}
+
+priv fn draw_obs_fader(mut v: ui.View<Msg>, key: str, width: f32, volume_pct: u64, muted: bool, bus_id: str) {
+    let frac = (if volume_pct > 100 { 100u64 } else { volume_pct }).to_f32() / 100.0
+    let thumb_w: f32 = 10.0
+    let track_w = width - thumb_w
+    let thumb_x = track_w * frac
+    let fill_col = if muted { ui.Color.from_rgb(0x4E5568u32, 1.0) } else { col_accent() }
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 18.0 } }) { mut v =>
+        // Recessed OBS fader groove
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(0.0, 7.0, width, 4.0)
+            fill: ui.Color.from_rgb(0x161922u32, 1.0)
+            radius: 2.0
+        })
+        // OBS blue active fill (gray when muted)
+        if thumb_x + 4.0 > 0.0 {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(0.0, 7.0, thumb_x + 5.0, 4.0)
+                fill: fill_col
+                radius: 2.0
+            })
+        }
+        // Crisp OBS rectangular fader handle
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(thumb_x, 2.0, thumb_w, 14.0)
+            fill: ui.Color.from_rgb(0xD8DEE9u32, 1.0)
+            radius: 2.0
+            border_w: 1.0
+            border_color: ui.Color.from_rgb(0x181B22u32, 1.0)
+        })
+    }
+    let id_drag = bus_id.clone()
+    let fw = width
+    v.on_drag { ev =>
+        match ev.kind {
+            .Start => {
+                let rel = if fw > 1.0 { (ev.start_x - ev.rect.x) / fw } else { 0.0 }
+                let cl = if rel < 0.0 { 0.0 } else if rel > 1.0 { 1.0 } else { rel }
+                .Some(.SetBusVolume { id: id_drag.clone(), pct: (cl * 100.0 + 0.5).to_u64() })
+            }
+            .Move => {
+                let rel = if fw > 1.0 { (ev.x - ev.rect.x) / fw } else { 0.0 }
+                let cl = if rel < 0.0 { 0.0 } else if rel > 1.0 { 1.0 } else { rel }
+                .Some(.SetBusVolume { id: id_drag.clone(), pct: (cl * 100.0 + 0.5).to_u64() })
+            }
+            _ => .None
+        }
+    }
+}
+
+priv fn draw_mixer_dock(s: StudioState, mut v: ui.View<Msg>, dock_w: f32, dock_h: f32) {
+    let list_h = dock_h - 56.0
+    let meter_w = dock_w - 20.0
+    let slider_w = dock_w - 76.0
+    v.col("dock_mixer", ui.Box { w: .Fixed { pt: dock_w }, h: .Fill, style: v.style(style_dock()) }) { mut v =>
+        draw_dock_header(mut v, "Audio Mixer", "")
+        v.scroll("mixer_scroll", ui.Box { w: .Fill, h: .Fixed { pt: list_h }, gap: 10.0, pad: ui.Insets.all(7.0) }) { mut v =>
+            let lbl_st = v.style(style_text(12.0, col_text()))
+            let db_st = v.style(style_mono(10.5, col_text_secondary()))
+            let ruler_st = v.style(style_mono(9.5, col_text_muted()))
+            for i in 0..s.audio_buses.len() {
+                if s.audio_buses.get_cloned(i) is .Some(bus) {
+                    let level_l = bloodcast_core.compute_meter_level(bus, s.tick_count, 0)
+                    let level_r = bloodcast_core.compute_meter_level(bus, s.tick_count, 1)
+                    let db_label = bloodcast_core.format_db_label(bus.volume_pct, bus.muted)
+                    let id_slider = bus.id.clone()
+                    let id_mute = bus.id.clone()
+                    let id_ctx = bus.id.clone()
+
+                    v.col("bus_${bus.id}", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                        v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("lbl", bus.label, lbl_st)
+                            v.text("db", db_label, db_st)
+                        }
+                        // Crisp 3-zone OBS Stereo L / R VU bars (silent when no real signal)
+                        draw_obs_vu_bar(mut v, "vu_l", meter_w, level_l)
+                        draw_obs_vu_bar(mut v, "vu_r", meter_w, level_r)
+                        v.row("ruler", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                            v.text("d60", "-60", ruler_st)
+                            v.text("d40", "-40", ruler_st)
+                            v.text("d20", "-20", ruler_st)
+                            v.text("d10", "-10", ruler_st)
+                            v.text("d0", "0", ruler_st)
+                        }
+                        v.row("ctl", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                            draw_obs_fader(mut v, "vol", slider_w, bus.volume_pct, bus.muted, id_slider)
+                            svg_icon_button(
+                                mut v,
+                                "mute",
+                                if bus.muted { .VolumeOff } else { .VolumeOn },
+                                24.0,
+                                22.0,
+                                15.0,
+                                if bus.muted { col_live_hover() } else { col_text() },
+                                bus.muted,
+                                true,
+                                .ToggleBusMute { id: id_mute },
+                            )
+                            svg_icon_button(
+                                mut v,
+                                "gear",
+                                .Settings,
+                                24.0,
+                                22.0,
+                                14.0,
+                                col_text_secondary(),
+                                false,
+                                true,
+                                .OpenContextMenu { menu: .Mixer { bus_id: id_ctx }, x: 640.0, y: 620.0 },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        v.row("mixer_tb", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 4.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+            v.stack("aap_btn", ui.Box { w: .Fixed { pt: 184.0 }, h: .Fixed { pt: 22.0 } }) { mut v =>
+                v.button_box("btn", "", .Fill, .Fill, v.style(style_ghost_icon_box(false)), .OpenAdvancedAudio)
+                v.row("ov", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    v.decorative()
+                    svg_icon(mut v, "ic", .Settings, 14.0, col_text_secondary())
+                    v.text("t", "Advanced Audio Properties", v.style(style_text(11.0, col_text_secondary())))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_transitions_dock(s: StudioState, mut v: ui.View<Msg>, w_sizing: ui.Sizing, compact: bool) {
+    v.col("dock_trans", ui.Box { w: w_sizing, h: .Fill, style: v.style(style_dock()) }) { mut v =>
+        draw_dock_header(mut v, "Scene Transitions", "")
+        v.col("trans_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(7.0) }) { mut v =>
+            if compact {
+                v.row("row_all", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                    v.button_box("t_cut", "Cut", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .Cut)), .SetTransitionKind { kind: .Cut })
+                    v.button_box("t_fade", "Fade", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .Fade)), .SetTransitionKind { kind: .Fade })
+                    v.button_box("t_swipe", "Swipe", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .Swipe)), .SetTransitionKind { kind: .Swipe })
+                    v.button_box("t_slide", "Slide", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .SlideLeft)), .SetTransitionKind { kind: .SlideLeft })
+                    v.button_box("t_luma", "Luma", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .LumaWipe)), .SetTransitionKind { kind: .LumaWipe })
+                }
+                v.row("dur_ftb", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.text("dl", "Duration", v.style(style_text(10.5, col_text_secondary())))
+                    svg_icon_button(mut v, "dur_dec", .Minus, 24.0, 24.0, 12.0, col_text(), false, false, .StepTransitionMs { delta: -50 })
+                    v.row("dur_val", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceAround, style: v.style(style_field()) }) { mut v =>
+                        v.text("ms", "${s.transition_ms} ms", v.style(style_mono(10.5, col_text())))
+                    }
+                    svg_icon_button(mut v, "dur_inc", .Plus, 24.0, 24.0, 12.0, col_text(), false, false, .StepTransitionMs { delta: 50 })
+                    v.button_box("btn_ftb", "Fade to Black", .Fill, .Fixed { pt: 24.0 }, v.style(style_control_btn(s.fade_to_black, col_live(), col_live_soft(), col_text())), .ToggleFadeToBlack)
+                }
+            } else {
+                v.row("row_a", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    v.button_box("t_cut", "Cut", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .Cut)), .SetTransitionKind { kind: .Cut })
+                    v.button_box("t_fade", "Fade", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .Fade)), .SetTransitionKind { kind: .Fade })
+                }
+                v.row("row_b", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    v.button_box("t_swipe", "Swipe", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .Swipe)), .SetTransitionKind { kind: .Swipe })
+                    v.button_box("t_slide", "Slide", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .SlideLeft)), .SetTransitionKind { kind: .SlideLeft })
+                }
+                v.row("row_c", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    v.button_box("t_stng", "Stinger", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .Stinger)), .SetTransitionKind { kind: .Stinger })
+                    v.button_box("t_luma", "Luma", .Fill, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.transition_kind == .LumaWipe)), .SetTransitionKind { kind: .LumaWipe })
+                }
+                v.text("d_lbl", "Duration", v.style(style_text(10.5, col_text_secondary())))
+                v.row("dur_row", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    svg_icon_button(mut v, "dur_dec", .Minus, 24.0, 24.0, 12.0, col_text(), false, false, .StepTransitionMs { delta: -50 })
+                    v.row("dur_val", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceAround, style: v.style(style_field()) }) { mut v =>
+                        v.text("ms", "${s.transition_ms} ms", v.style(style_mono(10.5, col_text())))
+                    }
+                    svg_icon_button(mut v, "dur_inc", .Plus, 24.0, 24.0, 12.0, col_text(), false, false, .StepTransitionMs { delta: 50 })
+                }
+                v.button_box(
+                    "btn_ftb",
+                    if s.fade_to_black { "Restore Program" } else { "Fade to Black" },
+                    .Fill,
+                    .Fixed { pt: 24.0 },
+                    v.style(style_control_btn(s.fade_to_black, col_live(), col_live_soft(), col_text())),
+                    .ToggleFadeToBlack,
+                )
+            }
+        }
+    }
+}
+
+priv fn draw_controls_dock(s: StudioState, mut v: ui.View<Msg>, w_sizing: ui.Sizing, compact: bool) {
+    v.col("dock_controls", ui.Box { w: w_sizing, h: .Fill, style: v.style(style_dock()) }) { mut v =>
+        draw_dock_header(mut v, "Controls", "")
+        if compact {
+            v.col("ctl_body", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(6.0) }) { mut v =>
+                v.row("ctl_r1", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                    v.button_box("btn_stream", if s.is_streaming { "Stop Streaming" } else { "Start Streaming" }, .Fill, .Fixed { pt: 26.0 }, v.style(style_primary_btn(s.is_streaming)), .ToggleStreaming)
+                    v.button_box("btn_record", if s.is_recording { "Stop Recording" } else { "Start Recording" }, .Fill, .Fixed { pt: 26.0 }, v.style(style_control_btn(s.is_recording, col_rec(), col_rec_soft(), col_rec_text())), .ToggleRecording)
+                    if s.is_recording {
+                        svg_icon_button(mut v, "btn_pause", if s.recording_paused { .Play } else { .Pause }, 26.0, 26.0, 13.0, col_rec_text(), s.recording_paused, false, .ToggleRecordingPause)
+                    }
+                }
+                v.row("ctl_r2", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                    if s.replay_buffer_enabled {
+                        v.button_box("btn_rpl", if s.replay_buffer_active { "Stop Replay" } else { "Replay Buffer" }, .Fill, .Fixed { pt: 26.0 }, v.style(style_control_btn(s.replay_buffer_active, col_accent(), col_row_selected(), col_text())), .ToggleReplayBuffer)
+                        if s.replay_buffer_active {
+                            svg_icon_button(mut v, "btn_save_rpl", .Save, 26.0, 26.0, 13.0, col_text(), false, false, .SaveReplay)
+                        }
+                    }
+                    v.button_box("btn_vcam", if s.virtual_cam_active { "Stop VCam" } else { "Virtual Cam" }, .Fill, .Fixed { pt: 26.0 }, v.style(style_control_btn(s.virtual_cam_active, col_ok(), col_ok_soft(), col_ok_text())), .ToggleVirtualCam)
+                    v.button_box("btn_studio", "Studio Mode", .Fill, .Fixed { pt: 26.0 }, v.style(style_control_btn(s.studio_mode, col_accent(), col_row_selected(), col_text())), .ToggleStudioMode)
+                    svg_icon_button(mut v, "btn_settings", .Settings, 28.0, 26.0, 14.0, col_text(), false, false, .OpenSettings)
+                    v.button_box("btn_exit", "Exit", .Fixed { pt: 46.0 }, .Fixed { pt: 26.0 }, v.style(style_control_btn(false, col_border(), col_control_bg(), col_text())), .Quit)
+                }
+            }
+        } else {
+            v.col("ctl_body", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.all(6.0) }) { mut v =>
+                v.button_box("btn_stream", if s.is_streaming { "Stop Streaming" } else { "Start Streaming" }, .Fill, .Fixed { pt: 26.0 }, v.style(style_primary_btn(s.is_streaming)), .ToggleStreaming)
+                v.row("rec_row", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    v.button_box("btn_record", if s.is_recording { "Stop Recording" } else { "Start Recording" }, .Fill, .Fixed { pt: 26.0 }, v.style(style_control_btn(s.is_recording, col_rec(), col_rec_soft(), col_rec_text())), .ToggleRecording)
+                    if s.is_recording {
+                        svg_icon_button(mut v, "btn_pause", if s.recording_paused { .Play } else { .Pause }, 28.0, 26.0, 13.0, col_rec_text(), s.recording_paused, false, .ToggleRecordingPause)
+                    }
+                }
+                if s.replay_buffer_enabled {
+                    v.row("rpl_row", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        v.button_box("btn_rpl", if s.replay_buffer_active { "Stop Replay Buffer" } else { "Start Replay Buffer" }, .Fill, .Fixed { pt: 26.0 }, v.style(style_control_btn(s.replay_buffer_active, col_accent(), col_row_selected(), col_text())), .ToggleReplayBuffer)
+                        if s.replay_buffer_active {
+                            svg_icon_button(mut v, "btn_save_rpl", .Save, 28.0, 26.0, 13.0, col_text(), false, false, .SaveReplay)
+                        }
+                    }
+                }
+                v.button_box("btn_vcam", if s.virtual_cam_active { "Stop Virtual Camera" } else { "Start Virtual Camera" }, .Fill, .Fixed { pt: 26.0 }, v.style(style_control_btn(s.virtual_cam_active, col_ok(), col_ok_soft(), col_ok_text())), .ToggleVirtualCam)
+                v.button_box("btn_studio", "Studio Mode", .Fill, .Fixed { pt: 26.0 }, v.style(style_control_btn(s.studio_mode, col_accent(), col_row_selected(), col_text())), .ToggleStudioMode)
+                v.row("ctl_bottom", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    let std_btn = v.style(style_control_btn(false, col_border(), col_control_bg(), col_text()))
+                    v.button_box("btn_settings", "Settings", .Fill, .Fixed { pt: 26.0 }, std_btn, .OpenSettings)
+                    v.button_box("btn_exit", "Exit", .Fixed { pt: 56.0 }, .Fixed { pt: 26.0 }, std_btn, .Quit)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_stats_dock(s: StudioState, mut v: ui.View<Msg>) {
+    let spec = bloodcast_gpu.pipeline_for_backend(s.backend)
+    let src_count: u64 = if s.active_scene() is .Some(sc) { sc.sources.len() } else { 0 }
+    v.col("dock_stats", ui.Box { w: .Fixed { pt: 176.0 }, h: .Fill, style: v.style(style_dock()) }) { mut v =>
+        draw_dock_header(mut v, "Stats", "")
+        v.col("st_body", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(8.0) }) { mut v =>
+            let m = v.style(style_mono(10.5, col_text_secondary()))
+            v.text("s1", "Target: ${s.fps}.00 fps", m)
+            v.text("s2", "Canvas: ${s.resolution.label()}", m)
+            v.text("s3", "Scenes: ${s.scenes.len()}  Src: ${src_count}", m)
+            v.text("s4", "FrameRing: ${spec.ring_slots} slots", m)
+            v.text("s5", "Dropped: 0 (0.0%)", m)
+            v.text("s6", "Bitrate: ${if s.is_streaming { s.bitrate_kbps } else { 0 }} kb/s", m)
+        }
+    }
+}
+
+/// Draws all visible OBS Studio docks.
+pub fn draw_docks(s: StudioState, mut v: ui.View<Msg>) {
+    let any = s.show_dock_scenes || s.show_dock_sources || s.show_dock_mixer || s.show_dock_transitions || s.show_dock_controls || s.show_dock_stats
+    if !any { return }
+
+    let compact = v.width() < 1160.0
+    if compact {
+        v.col("docks", ui.Box { w: .Fill, h: .Fixed { pt: 344.0 }, gap: 5.0, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+            v.row("docks_top", ui.Box { w: .Fill, h: .Fixed { pt: 222.0 }, gap: 5.0 }) { mut v =>
+                if s.show_dock_scenes { draw_scenes_dock(s, mut v, 222.0) }
+                if s.show_dock_sources { draw_sources_dock(s, mut v, 222.0) }
+                if s.show_dock_mixer { draw_mixer_dock(s, mut v, 296.0, 222.0) }
+            }
+            v.row("docks_bot", ui.Box { w: .Fill, h: .Fixed { pt: 108.0 }, gap: 5.0 }) { mut v =>
+                if s.show_dock_transitions { draw_transitions_dock(s, mut v, .Fill, true) }
+                if s.show_dock_controls { draw_controls_dock(s, mut v, .Fill, true) }
+            }
+        }
+    } else {
+        v.row("docks", ui.Box { w: .Fill, h: .Fixed { pt: 256.0 }, gap: 5.0, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+            if s.show_dock_scenes { draw_scenes_dock(s, mut v, 250.0) }
+            if s.show_dock_sources { draw_sources_dock(s, mut v, 250.0) }
+            if s.show_dock_mixer { draw_mixer_dock(s, mut v, 286.0, 250.0) }
+            if s.show_dock_transitions { draw_transitions_dock(s, mut v, .Fixed { pt: 176.0 }, false) }
+            if s.show_dock_controls { draw_controls_dock(s, mut v, .Fixed { pt: 196.0 }, false) }
+            if s.show_dock_stats { draw_stats_dock(s, mut v) }
+        }
+    }
+}
+
+/// Draws the authentic bottom OBS Studio Status Bar.
+pub fn draw_status_bar(s: StudioState, mut v: ui.View<Msg>) {
+    if !s.show_status_bar { return }
+    let live_tc = bloodcast_core.format_timecode(s.stream_ticks / 4)
+    let rec_tc = bloodcast_core.format_timecode(s.record_ticks / 4)
+    let cur_kbps: u64 = if s.is_streaming { s.bitrate_kbps } else { 0 }
+
+    let bar_st = v.style(ui.Style {
+        bg: .Some(col_bar_bg())
+        border: .Some(col_border_subtle())
+        border_w: 1.0
+        pad: ui.Insets.xy(10.0, 3.0)
+    })
+    v.row("statusbar", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, justify: .SpaceBetween, align: .Center, style: bar_st }) { mut v =>
+        v.row("st_left", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.text("msg", if s.status_notice.is_empty() { "${backend_short_label(s.backend)}  ${s.resolution.label()}" } else { s.status_notice }, v.style(style_text(10.5, col_text_muted())))
+        }
+        v.row("st_right", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+            v.text("live_tc", "LIVE: ${live_tc}", v.style(style_mono(11.0, if s.is_streaming { col_live_hover() } else { col_text_muted() })))
+            v.text("rec_tc", "REC: ${rec_tc}", v.style(style_mono(11.0, if s.is_recording { col_rec_text() } else { col_text_muted() })))
+            v.text("fps", "${s.fps}.00 fps", v.style(style_mono(11.0, col_text_secondary())))
+            v.text("drop", "Dropped Frames: 0 (0.0%)", v.style(style_mono(11.0, col_text_muted())))
+            v.row("net", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                let sq_st = v.style(ui.Style { bg: .Some(if s.is_streaming { col_ok() } else { col_text_muted() }), radius: 2.0 })
+                v.row("sq", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: sq_st }) { mut _v => }
+                v.text("kbps", "${cur_kbps} kb/s", v.style(style_mono(11.0, col_text_secondary())))
+            }
+        }
+    }
+}

@@ -1,8 +1,9 @@
-/// Core broadcast scene graph, source transforms, and transition primitives.
-/// Native Blood port of OBS Studio's libobs scene and source pipeline.
+/// Core broadcast scene graph, source transforms, filters, and audio mixer primitives.
+/// Native Blood port of OBS Studio's libobs scene, source, filter, and audio pipeline.
 namespace bloodcast_core
 
-/// Native source kinds rendered by the Blood GPU compositor (zero CEF overhead).
+/// Native source kinds rendered by the Blood GPU compositor (1:1 OBS Studio source catalog
+/// plus bundled research overlay kinds).
 @derive(Copy, Eq, Show, std.Json)
 pub enum SourceKind {
     CameraFeed
@@ -14,6 +15,26 @@ pub enum SourceKind {
     CountdownClock
     AudioVisualizer
     ColorMatte
+    AudioInputCapture
+    AudioOutputCapture
+    BrowserSource
+    GameCapture
+    ImageSource
+    ImageSlideShow
+    MediaSource
+    NestedScene
+    TextFreeType
+    VideoCaptureDevice
+    SourceGroup
+}
+
+/// Returns true when a source kind is audio-only and has no 2D canvas rectangle.
+pub fn SourceKind.is_audio_only(kind: SourceKind) -> bool {
+    match kind {
+        .AudioInputCapture => true
+        .AudioOutputCapture => true
+        _ => false
+    }
 }
 
 /// Transition algorithms executed as GPU fullscreen passes.
@@ -23,9 +44,61 @@ pub enum TransitionKind {
     Fade
     SlideLeft
     BloodWipe
+    Swipe
+    Stinger
+    FadeToColor
+    LumaWipe
 }
 
-/// Normalized 2D compositor transform in canvas coordinate space (0.0..=1.0).
+/// OBS Studio audio monitoring routing mode.
+@derive(Copy, Eq, Show, std.Json)
+pub enum MonitorMode {
+    Off
+    MonitorOnly
+    MonitorAndOutput
+}
+
+/// OBS Studio source effect and audio filter kinds.
+@derive(Copy, Eq, Show, std.Json)
+pub enum FilterKind {
+    CropPad
+    ColorCorrection
+    ChromaKey
+    ColorKey
+    Sharpen
+    Scroll
+    ImageMask
+    Gain
+    NoiseSuppression
+    NoiseGate
+    Compressor
+    Limiter
+}
+
+/// Returns true for audio processing filters vs video effect filters.
+pub fn FilterKind.is_audio(kind: FilterKind) -> bool {
+    match kind {
+        .Gain => true
+        .NoiseSuppression => true
+        .NoiseGate => true
+        .Compressor => true
+        .Limiter => true
+        _ => false
+    }
+}
+
+/// A configurable OBS source or audio filter attached to a SceneSource or AudioBus.
+@derive(Eq, Show, std.Json)
+pub struct SourceFilter {
+    pub id: str
+    pub name: str
+    pub kind: FilterKind
+    pub enabled: bool
+    pub amount_pct: i64 = 50
+    pub threshold_db: i64 = -24
+}
+
+/// 2D compositor transform in 1920x1080 base canvas coordinates.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Transform {
     pub x: i64
@@ -34,6 +107,13 @@ pub struct Transform {
     pub height: u64
     pub opacity_pct: u64
     pub z_index: u64
+    pub rotation_deg: i16 = 0i16
+    pub crop_left: u16 = 0u16
+    pub crop_right: u16 = 0u16
+    pub crop_top: u16 = 0u16
+    pub crop_bottom: u16 = 0u16
+    pub flip_h: bool = false
+    pub flip_v: bool = false
 }
 
 pub fn Transform.fullscreen(z_index: u64) -> Transform {
@@ -52,7 +132,7 @@ pub fn clamp_opacity(pct: u64) -> u64 {
     if pct > 100 { 100 } else { pct }
 }
 
-/// A single layerable media or graphic source inside a broadcast scene.
+/// A single layerable media, graphic, or audio source inside a broadcast scene.
 @derive(Eq, Show, std.Json)
 pub struct SceneSource {
     pub id: str
@@ -63,6 +143,13 @@ pub struct SceneSource {
     pub transform: Transform
     pub headline: str
     pub subline: str
+    pub color_hex: u32 = 0x2B5B84u32
+    pub media_path: str = ""
+    pub font_size_pt: u64 = 48
+    pub target_scene_id: str = ""
+    pub capture_cursor: bool = true
+    pub loop_media: bool = true
+    pub filters: Vec<SourceFilter> = []
 }
 
 /// A composable broadcast scene with ordered GPU layers and provenance metadata.
@@ -82,7 +169,7 @@ pub struct BroadcastScene {
 pub fn count_visible_sources(scene: BroadcastScene) -> u64 {
     let count: u64 = 0
     for src in scene.sources {
-        if src.visible {
+        if src.visible && !src.kind.is_audio_only() {
             count += 1
         }
     }
@@ -97,14 +184,8 @@ pub fn toggle_source_visibility(mut scene: BroadcastScene, source_id: str) -> bo
         if s is .Some(item) {
             if item.id == source_id {
                 let updated = SceneSource {
-                    id: item.id
-                    name: item.name
-                    kind: item.kind
                     visible: !item.visible
-                    locked: item.locked
-                    transform: item.transform
-                    headline: item.headline
-                    subline: item.subline
+                    ..item
                 }
                 let _ = try {
                     let _ = scene.sources.replace(i, move updated)?
@@ -119,7 +200,7 @@ pub fn toggle_source_visibility(mut scene: BroadcastScene, source_id: str) -> bo
     found
 }
 
-/// Broadcast audio mixer channel state matching EBU R128 / BS.1770 metering.
+/// Broadcast audio mixer channel state matching EBU R128 / BS.1770 metering and OBS Advanced Audio Properties.
 @derive(Eq, Show, std.Json)
 pub struct AudioBus {
     pub id: str
@@ -128,6 +209,13 @@ pub struct AudioBus {
     pub muted: bool
     pub monitor_enabled: bool
     pub target_lufs_tenths: i64
+    pub mono: bool = false
+    pub balance_pct: i64 = 0
+    pub sync_offset_ms: i64 = 0
+    pub monitor_mode: MonitorMode = .Off
+    pub tracks_mask: u8 = 0x3Fu8
+    pub peak_l_pct: u64 = 0
+    pub peak_r_pct: u64 = 0
 }
 
 /// Converts a linear slider percentage (0..=100) into integer millibels (-6000..=0 mB).
@@ -138,4 +226,590 @@ pub fn volume_pct_to_millibels(pct: u64, muted: bool) -> i64 {
     let clamped = if pct > 100 { 100 } else { pct }
     let deficit = (100 - clamped).to_i64()
     -(deficit * 60)
+}
+
+/// Formats a channel volume percentage and mute state into an OBS-style decibel readout.
+pub fn format_db_label(pct: u64, muted: bool) -> str {
+    if muted || pct == 0 {
+        return "-inf dB"
+    }
+    let mb = volume_pct_to_millibels(pct, false)
+    if mb == 0 {
+        return "0.0 dB"
+    }
+    let abs_mb = -mb
+    let whole = abs_mb / 100
+    let tenths = (abs_mb % 100) / 10
+    "-${whole}.${tenths} dB"
+}
+
+/// Formats an elapsed duration in seconds into `HH:MM:SS`.
+pub fn format_timecode(total_seconds: u64) -> str {
+    let hrs = total_seconds / 3600
+    let mins = (total_seconds % 3600) / 60
+    let secs = total_seconds % 60
+    let h_str = if hrs < 10 { "0${hrs}" } else { "${hrs}" }
+    let m_str = if mins < 10 { "0${mins}" } else { "${mins}" }
+    let s_str = if secs < 10 { "0${secs}" } else { "${secs}" }
+    "${h_str}:${m_str}:${s_str}"
+}
+
+/// Returns stock OBS Studio default global audio buses (Desktop Audio + Mic/Aux).
+pub fn default_audio_buses() -> Vec<AudioBus> {
+    [
+        AudioBus {
+            id: "desktop-audio"
+            label: "Desktop Audio"
+            volume_pct: 100
+            muted: false
+            monitor_enabled: false
+            target_lufs_tenths: -180
+        }
+        AudioBus {
+            id: "mic-aux"
+            label: "Mic/Aux"
+            volume_pct: 100
+            muted: false
+            monitor_enabled: false
+            target_lufs_tenths: -140
+        }
+    ]
+}
+
+/// Toggles lock state of a source by ID, returning true if found.
+pub fn toggle_source_lock(mut scene: BroadcastScene, source_id: str) -> bool {
+    let found = false
+    for i in 0..scene.sources.len() {
+        let s = scene.sources.get_cloned(i)
+        if s is .Some(item) {
+            if item.id == source_id {
+                let updated = SceneSource {
+                    locked: !item.locked
+                    ..item
+                }
+                let _ = try {
+                    let _ = scene.sources.replace(i, move updated)?
+                    true
+                } catch {
+                    NotFound { .. } => false
+                }
+                found = true
+            }
+        }
+    }
+    found
+}
+
+/// Returns a source's default 1080p transform for newly added OBS layers.
+pub fn default_transform_for_kind(kind: SourceKind, z_index: u64) -> Transform {
+    match kind {
+        .DisplayCapture => Transform.fullscreen(z_index)
+        .GameCapture => Transform.fullscreen(z_index)
+        .ImageBackdrop => Transform.fullscreen(z_index)
+        .ColorMatte => Transform { x: 460, y: 240, width: 1000, height: 600, opacity_pct: 100, z_index }
+        .WindowCapture => Transform { x: 160, y: 90, width: 1600, height: 900, opacity_pct: 100, z_index }
+        .VideoCaptureDevice => Transform { x: 1240, y: 660, width: 640, height: 360, opacity_pct: 100, z_index }
+        .CameraFeed => Transform { x: 1240, y: 660, width: 640, height: 360, opacity_pct: 100, z_index }
+        .BrowserSource => Transform { x: 560, y: 240, width: 800, height: 600, opacity_pct: 100, z_index }
+        .ImageSource => Transform { x: 320, y: 180, width: 1280, height: 720, opacity_pct: 100, z_index }
+        .ImageSlideShow => Transform { x: 320, y: 180, width: 1280, height: 720, opacity_pct: 100, z_index }
+        .MediaSource => Transform { x: 320, y: 180, width: 1280, height: 720, opacity_pct: 100, z_index }
+        .TextFreeType => Transform { x: 120, y: 840, width: 880, height: 140, opacity_pct: 100, z_index }
+        .LowerThird => Transform { x: 72, y: 830, width: 860, height: 140, opacity_pct: 96, z_index }
+        .CountdownClock => Transform { x: 240, y: 310, width: 1440, height: 320, opacity_pct: 100, z_index }
+        .AudioVisualizer => Transform { x: 140, y: 860, width: 1640, height: 110, opacity_pct: 90, z_index }
+        .GridOverlay => Transform { x: 48, y: 48, width: 1824, height: 900, opacity_pct: 100, z_index }
+        .NestedScene => Transform { x: 320, y: 180, width: 1280, height: 720, opacity_pct: 100, z_index }
+        .SourceGroup => Transform { x: 160, y: 90, width: 1600, height: 900, opacity_pct: 100, z_index }
+        .AudioInputCapture => Transform { x: 0, y: 0, width: 0, height: 0, opacity_pct: 100, z_index }
+        .AudioOutputCapture => Transform { x: 0, y: 0, width: 0, height: 0, opacity_pct: 100, z_index }
+    }
+}
+
+/// Appends a new source on top of the scene's z-order stack.
+pub fn add_source(
+    mut scene: BroadcastScene,
+    id: str,
+    name: str,
+    kind: SourceKind,
+    headline: str,
+    subline: str,
+) -> bool {
+    if id.is_empty() {
+        return false
+    }
+    let next_z: u64 = 0
+    for src in scene.sources {
+        if src.id == id {
+            return false
+        }
+        if src.transform.z_index + 1 > next_z {
+            next_z = src.transform.z_index + 1
+        }
+    }
+    let clean_name = if name.trim().is_empty() { "New Source" } else { name.trim() }
+    let media_default = match kind {
+        .BrowserSource => "https://obsproject.com/browser-source"
+        .VideoCaptureDevice => "/dev/video0"
+        .DisplayCapture => ""
+        .WindowCapture => ""
+        .GameCapture => "Vulkan / DX12 Application"
+        .ImageSource => "assets/overlay.png"
+        .MediaSource => "assets/intro.mkv"
+        _ => ""
+    }
+    let created = SceneSource {
+        id: id.clone()
+        name: clean_name
+        kind
+        visible: true
+        locked: false
+        transform: default_transform_for_kind(kind, next_z)
+        headline: headline.clone()
+        subline: subline.clone()
+        color_hex: if kind == .ColorMatte { 0x2B5B84u32 } else { 0xFFFFFFu32 }
+        media_path: media_default
+        font_size_pt: 48
+        target_scene_id: ""
+        capture_cursor: true
+        loop_media: true
+        filters: []
+    }
+    scene.sources.push(move created)
+    true
+}
+
+/// Removes a source by ID and normalizes z-indices sequentially.
+pub fn remove_source(mut scene: BroadcastScene, source_id: str) -> bool {
+    let next: Vec<SceneSource> = []
+    let removed = false
+    let z: u64 = 0
+    for i in 0..scene.sources.len() {
+        let s = scene.sources.get_cloned(i)
+        if s is .Some(item) {
+            if item.id == source_id {
+                removed = true
+            } else {
+                let tf = Transform { z_index: z, ..item.transform }
+                next.push(SceneSource { transform: tf, ..item })
+                z += 1
+            }
+        }
+    }
+    if removed {
+        scene.sources = move next
+    }
+    removed
+}
+
+/// Moves a source one step up (higher z-index) or down (lower z-index) in the layer stack.
+pub fn reorder_source(mut scene: BroadcastScene, source_id: str, move_up: bool) -> bool {
+    let count = scene.sources.len()
+    if count < 2 {
+        return false
+    }
+    let idx: u64 = count
+    for i in 0..count {
+        if scene.sources.get_view(i) is .Some(item) && item.id == source_id {
+            idx = i
+        }
+    }
+    if idx >= count {
+        return false
+    }
+    let target: u64 = if move_up {
+        if idx + 1 >= count { return false }
+        idx + 1
+    } else {
+        if idx == 0 { return false }
+        idx - 1
+    }
+    let a_opt = scene.sources.get_cloned(idx)
+    let b_opt = scene.sources.get_cloned(target)
+    if a_opt is .Some(a) && b_opt is .Some(b) {
+        let a_new = SceneSource { transform: Transform { z_index: target, ..a.transform }, ..a }
+        let b_new = SceneSource { transform: Transform { z_index: idx, ..b.transform }, ..b }
+        let _ = try {
+            let _ = scene.sources.replace(target, move a_new)?
+            let _ = scene.sources.replace(idx, move b_new)?
+            true
+        } catch {
+            NotFound { .. } => false
+        }
+        return true
+    }
+    false
+}
+
+/// Moves a source directly to the very top or very bottom of the z-order stack.
+pub fn move_source_to_extreme(mut scene: BroadcastScene, source_id: str, to_top: bool) -> bool {
+    let count = scene.sources.len()
+    if count < 2 {
+        return false
+    }
+    let found_opt: Option<SceneSource> = .None
+    let others: Vec<SceneSource> = []
+    for i in 0..count {
+        if scene.sources.get_cloned(i) is .Some(item) {
+            if item.id == source_id {
+                found_opt = .Some(move item)
+            } else {
+                others.push(move item)
+            }
+        }
+    }
+    let .Some(target) = move found_opt else { return false }
+    let next: Vec<SceneSource> = []
+    let z: u64 = 0
+    if !to_top {
+        next.push(SceneSource { transform: Transform { z_index: z, ..target.transform }, ..target })
+        z += 1
+        for i in 0..others.len() {
+            if others.get_cloned(i) is .Some(item) {
+                next.push(SceneSource { transform: Transform { z_index: z, ..item.transform }, ..item })
+                z += 1
+            }
+        }
+    } else {
+        for i in 0..others.len() {
+            if others.get_cloned(i) is .Some(item) {
+                next.push(SceneSource { transform: Transform { z_index: z, ..item.transform }, ..item })
+                z += 1
+            }
+        }
+        next.push(SceneSource { transform: Transform { z_index: z, ..target.transform }, ..target })
+    }
+    scene.sources = move next
+    true
+}
+
+/// Editable metadata patch applied to a single broadcast source.
+@derive(Eq, Show)
+pub struct SourcePropsPatch {
+    pub name: str
+    pub headline: str
+    pub subline: str
+    pub opacity_pct: u64
+    pub color_hex: u32 = 0x2B5B84u32
+    pub media_path: str = ""
+    pub font_size_pt: u64 = 48
+    pub target_scene_id: str = ""
+    pub capture_cursor: bool = true
+    pub loop_media: bool = true
+    pub update_extended: bool = false
+}
+
+/// Updates editable metadata and clamped opacity for a source by ID.
+pub fn update_source_props(
+    mut scene: BroadcastScene,
+    source_id: str,
+    patch: SourcePropsPatch,
+) -> bool {
+    let found = false
+    let clamped = clamp_opacity(patch.opacity_pct)
+    for i in 0..scene.sources.len() {
+        let s = scene.sources.get_cloned(i)
+        if s is .Some(item) && item.id == source_id {
+            let clean_name = if patch.name.trim().is_empty() { item.name } else { patch.name.trim() }
+            let tf = Transform { opacity_pct: clamped, ..item.transform }
+            let updated = if patch.update_extended {
+                let fs = if patch.font_size_pt < 10 { 10 } else if patch.font_size_pt > 144 { 144 } else { patch.font_size_pt }
+                SceneSource {
+                    name: clean_name
+                    transform: tf
+                    headline: patch.headline.clone()
+                    subline: patch.subline.clone()
+                    color_hex: patch.color_hex
+                    media_path: patch.media_path.clone()
+                    font_size_pt: fs
+                    target_scene_id: patch.target_scene_id.clone()
+                    capture_cursor: patch.capture_cursor
+                    loop_media: patch.loop_media
+                    ..item
+                }
+            } else {
+                SceneSource {
+                    name: clean_name
+                    transform: tf
+                    headline: patch.headline.clone()
+                    subline: patch.subline.clone()
+                    ..item
+                }
+            }
+            let _ = try {
+                let _ = scene.sources.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            found = true
+        }
+    }
+    found
+}
+
+/// Replaces the 2D transform of a source by ID (preserving z_index).
+pub fn update_source_transform(mut scene: BroadcastScene, source_id: str, tf: Transform) -> bool {
+    for i in 0..scene.sources.len() {
+        if scene.sources.get_cloned(i) is .Some(item) && item.id == source_id {
+            let keep_z = item.transform.z_index
+            let clean_tf = Transform {
+                opacity_pct: clamp_opacity(tf.opacity_pct)
+                z_index: keep_z
+                ..tf
+            }
+            let updated = SceneSource { transform: clean_tf, ..item }
+            let _ = try {
+                let _ = scene.sources.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Fits a transform proportionally inside a 1920x1080 base canvas while centering it.
+pub fn fit_transform_to_canvas(tf: Transform) -> Transform {
+    if tf.width == 0 || tf.height == 0 {
+        return Transform.fullscreen(tf.z_index)
+    }
+    // Compare aspect ratios using integer cross-multiplication: w/h vs 1920/1080
+    let lhs = tf.width * 1080
+    let rhs = tf.height * 1920
+    if lhs >= rhs {
+        let new_w: u64 = 1920
+        let new_h = (tf.height * 1920) / tf.width
+        let y = (1080i64 - new_h.to_i64()) / 2i64
+        Transform { x: 0, y, width: new_w, height: new_h, ..tf }
+    } else {
+        let new_h: u64 = 1080
+        let new_w = (tf.width * 1080) / tf.height
+        let x = (1920i64 - new_w.to_i64()) / 2i64
+        Transform { x, y: 0, width: new_w, height: new_h, ..tf }
+    }
+}
+
+/// Stretches a transform to fill the entire 1920x1080 base canvas.
+pub fn stretch_transform_to_canvas(tf: Transform) -> Transform {
+    Transform { x: 0, y: 0, width: 1920, height: 1080, ..tf }
+}
+
+/// Centers a transform on the 1920x1080 base canvas without scaling.
+pub fn center_transform_on_canvas(tf: Transform) -> Transform {
+    let x = (1920i64 - tf.width.to_i64()) / 2i64
+    let y = (1080i64 - tf.height.to_i64()) / 2i64
+    Transform { x, y, ..tf }
+}
+
+/// Returns the topmost visible non-audio source containing canvas point `(cx, cy)` in 1920x1080 space.
+pub fn hit_test_source(scene: BroadcastScene, cx: i64, cy: i64) -> Option<str> {
+    let best_id: Option<str> = .None
+    let best_z: u64 = 0
+    let has_best = false
+    for src in scene.sources {
+        if src.visible && !src.kind.is_audio_only() {
+            let x0 = src.transform.x
+            let y0 = src.transform.y
+            let x1 = x0 + src.transform.width.to_i64()
+            let y1 = y0 + src.transform.height.to_i64()
+            if cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1 {
+                if !has_best || src.transform.z_index >= best_z {
+                    best_z = src.transform.z_index
+                    best_id = .Some(src.id.clone())
+                    has_best = true
+                }
+            }
+        }
+    }
+    best_id
+}
+
+/// Sets clamped volume percentage (0..=100) on an audio bus by ID.
+pub fn set_audio_bus_volume(mut buses: Vec<AudioBus>, bus_id: str, volume_pct: u64) -> bool {
+    let clamped = clamp_opacity(volume_pct)
+    let found = false
+    for i in 0..buses.len() {
+        let b = buses.get_cloned(i)
+        if b is .Some(item) && item.id == bus_id {
+            let updated = AudioBus { volume_pct: clamped, ..item }
+            let _ = try {
+                let _ = buses.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            found = true
+        }
+    }
+    found
+}
+
+/// Toggles mute on an audio bus by ID.
+pub fn toggle_audio_bus_mute(mut buses: Vec<AudioBus>, bus_id: str) -> bool {
+    let found = false
+    for i in 0..buses.len() {
+        let b = buses.get_cloned(i)
+        if b is .Some(item) && item.id == bus_id {
+            let updated = AudioBus { muted: !item.muted, ..item }
+            let _ = try {
+                let _ = buses.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            found = true
+        }
+    }
+    found
+}
+
+/// Toggles audio monitoring on an audio bus by ID.
+pub fn toggle_audio_bus_monitor(mut buses: Vec<AudioBus>, bus_id: str) -> bool {
+    let found = false
+    for i in 0..buses.len() {
+        let b = buses.get_cloned(i)
+        if b is .Some(item) && item.id == bus_id {
+            let next_mon = !item.monitor_enabled
+            let next_mode: MonitorMode = if next_mon { .MonitorAndOutput } else { .Off }
+            let updated = AudioBus {
+                monitor_enabled: next_mon
+                monitor_mode: next_mode
+                ..item
+            }
+            let _ = try {
+                let _ = buses.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            found = true
+        }
+    }
+    found
+}
+
+/// Cycles an audio bus's OBS monitoring mode (`Off` -> `MonitorOnly` -> `MonitorAndOutput` -> `Off`).
+pub fn cycle_audio_bus_monitor_mode(mut buses: Vec<AudioBus>, bus_id: str) -> bool {
+    for i in 0..buses.len() {
+        if buses.get_cloned(i) is .Some(item) && item.id == bus_id {
+            let next_mode: MonitorMode = match item.monitor_mode {
+                .Off => .MonitorOnly
+                .MonitorOnly => .MonitorAndOutput
+                .MonitorAndOutput => .Off
+            }
+            let updated = AudioBus {
+                monitor_enabled: next_mode != .Off
+                monitor_mode: next_mode
+                ..item
+            }
+            let _ = try {
+                let _ = buses.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Toggles downmix-to-mono on an audio bus by ID.
+pub fn toggle_audio_bus_mono(mut buses: Vec<AudioBus>, bus_id: str) -> bool {
+    for i in 0..buses.len() {
+        if buses.get_cloned(i) is .Some(item) && item.id == bus_id {
+            let updated = AudioBus { mono: !item.mono, ..item }
+            let _ = try {
+                let _ = buses.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Steps audio sync offset (ms, clamped -950..=20000 ms) on an audio bus by ID.
+pub fn step_audio_bus_sync(mut buses: Vec<AudioBus>, bus_id: str, delta_ms: i64) -> bool {
+    for i in 0..buses.len() {
+        if buses.get_cloned(i) is .Some(item) && item.id == bus_id {
+            let raw = item.sync_offset_ms + delta_ms
+            let clamped = if raw < -950 { -950i64 } else if raw > 20000 { 20000i64 } else { raw }
+            let updated = AudioBus { sync_offset_ms: clamped, ..item }
+            let _ = try {
+                let _ = buses.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Toggles one OBS audio output track bit (1..=6) on an audio bus by ID.
+pub fn toggle_audio_bus_track(mut buses: Vec<AudioBus>, bus_id: str, track_1based: u8) -> bool {
+    if track_1based < 1u8 || track_1based > 6u8 {
+        return false
+    }
+    let bit: u8 = 1u8 << (track_1based - 1u8)
+    for i in 0..buses.len() {
+        if buses.get_cloned(i) is .Some(item) && item.id == bus_id {
+            let updated = AudioBus { tracks_mask: item.tracks_mask ^ bit, ..item }
+            let _ = try {
+                let _ = buses.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Updates real measured peak meter levels (0..=100) for an audio bus from a capture backend.
+pub fn set_audio_bus_peaks(mut buses: Vec<AudioBus>, bus_id: str, peak_l: u64, peak_r: u64) -> bool {
+    let cl = clamp_opacity(peak_l)
+    let cr = clamp_opacity(peak_r)
+    for i in 0..buses.len() {
+        if buses.get_cloned(i) is .Some(item) && item.id == bus_id {
+            let updated = AudioBus { peak_l_pct: cl, peak_r_pct: cr, ..item }
+            let _ = try {
+                let _ = buses.replace(i, move updated)?
+                true
+            } catch {
+                NotFound { .. } => false
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Computes the real normalized (0.0..=1.0) VU meter level for channel `right` (false = L, true = R).
+/// Returns 0.0 when muted, volume is 0, or no live audio peak is present.
+pub fn compute_meter_level(bus: AudioBus, _tick: u64, channel_index: u64) -> f32 {
+    if bus.muted || bus.volume_pct == 0 {
+        return 0.0
+    }
+    let raw_peak = if bus.mono {
+        if bus.peak_l_pct > bus.peak_r_pct { bus.peak_l_pct } else { bus.peak_r_pct }
+    } else if (channel_index % 2) == 1 {
+        bus.peak_r_pct
+    } else {
+        bus.peak_l_pct
+    }
+    if raw_peak == 0 {
+        return 0.0
+    }
+    let level = (raw_peak.to_f64() / 100.0) * (bus.volume_pct.to_f64() / 100.0)
+    let clamped = if level > 1.0 { 1.0 } else if level < 0.0 { 0.0 } else { level }
+    clamped.to_f32()
 }

@@ -1,0 +1,304 @@
+namespace bloodcast_ui
+
+priv fn step_on(mut s: StudioState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move msg, mut cmds)
+    cmds
+}
+
+priv fn click_id(mut w: ui.Scene<Msg>, mut s: StudioState, mut sh: ui.FakeShell, id: ui.Id) {
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let r = w.rect_of(id) ?? ui.Rect.zero()
+    assert r.w > 0.0 && r.h > 0.0
+    w.input_with(mut s, .Down { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }, draw, step_on)
+    w.input_with(mut s, .Up { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }, draw, step_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "clean OBS startup initializes empty black Scene and default audio buses" {
+    let s = StudioState.new(.LinuxVulkan)
+    assert s.scenes.len() == 1
+    assert s.scenes[0].name == "Scene"
+    assert s.scenes[0].sources.len() == 0
+    assert s.audio_buses.len() == 2
+
+    let w = ui.Scene.open<Msg>(4096, 1440.0, 860.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+
+    let root = ui.key("studio_stack").child("studio_root")
+    let stage = w.rect_of(root.child("stage")) ?? ui.Rect.zero()
+    let docks = w.rect_of(root.child("docks")) ?? ui.Rect.zero()
+    let status = w.rect_of(root.child("statusbar")) ?? ui.Rect.zero()
+    assert stage.w > 1200.0 && stage.h > 400.0
+    assert docks.w > 1200.0 && docks.h >= 240.0
+    assert status.w > 1200.0 && status.h >= 20.0
+
+    // Opening a context menu or top menu must NEVER shift docks or statusbar,
+    // and background Tick events must NEVER dismiss open menus!
+    let cmds = ui.Cmds<Msg>.new()
+    update(mut s, .OpenContextMenu { menu: .Scene, x: 120.0, y: 640.0 }, mut cmds)
+    for _ in 0..8 {
+        update(mut s, .Tick, mut cmds)
+    }
+    assert s.context_menu is .Scene
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let docks_after = w.rect_of(root.child("docks")) ?? ui.Rect.zero()
+    let status_after = w.rect_of(root.child("statusbar")) ?? ui.Rect.zero()
+    assert docks_after.y == docks.y
+    assert status_after.y == status.y
+
+    update(mut s, .ToggleTopMenu { menu: .Edit }, mut cmds)
+    for _ in 0..8 {
+        update(mut s, .Tick, mut cmds)
+    }
+    assert s.open_menu == .Edit
+    update(mut s, .CloseMenus, mut cmds)
+    assert s.open_menu == .None
+
+    // Menubar triggers must switch in 1 click (overlay starts below 28pt menubar)
+    let menus = root.child("menubar").child("menus")
+    click_id(mut w, mut s, mut sh, menus.child("m_file"))
+    assert s.open_menu == .File
+    let menu_ov = w.rect_of(ui.key("studio_stack").child("menu_wrap").child("menu_overlay")) ?? ui.Rect.zero()
+    assert menu_ov.y >= 28.0
+    click_id(mut w, mut s, mut sh, menus.child("m_edit"))
+    assert s.open_menu == .Edit
+    click_id(mut w, mut s, mut sh, menus.child("m_file"))
+    assert s.open_menu == .File
+    let f_set = ui.key("studio_stack").child("menu_wrap").child("menu_overlay").child("menu_pos").child("menu_panel").child("f_set")
+    click_id(mut w, mut s, mut sh, f_set)
+    assert s.active_modal == .Settings && s.open_menu == .None
+    let x_btn = ui.key("studio_stack").child("dlg_settings").child("center").child("card").child("hdr").child("x_btn")
+    click_id(mut w, mut s, mut sh, x_btn)
+    assert s.active_modal == .None
+
+    // Scene row click through button_box + on_input_masked works on 1 click
+    update(mut s, .AddScene, mut cmds)
+    assert s.program_idx == 1
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let sc0_id = root.child("docks").child("dock_scenes").child("scenes_scroll").child("sc_${s.scenes[0].id}")
+    click_id(mut w, mut s, mut sh, sc0_id.child("bg"))
+    assert s.program_idx == 0
+}
+
+test "direct canvas drag-to-move, resize, undo/redo, and transform commands work" {
+    let s = StudioState.new(.LinuxVulkan)
+    let cmds = ui.Cmds<Msg>.new()
+
+    update(mut s, .OpenAddSourceKind { kind: .ColorMatte }, mut cmds)
+    update(mut s, .SetDraftSourceName { text: "Accent Box" }, mut cmds)
+    update(mut s, .ConfirmAddSource, mut cmds)
+
+    if s.selected_source() is .Some(src) {
+        let orig_x = src.transform.x
+        let orig_y = src.transform.y
+        update(mut s, .CanvasDragStart { cx: orig_x + 200, cy: orig_y + 150 }, mut cmds)
+        assert s.drag_mode == .Move
+        update(mut s, .CanvasDragMove { dcx: 120, dcy: 80 }, mut cmds)
+        update(mut s, .CanvasDragEnd, mut cmds)
+        if s.selected_source() is .Some(moved) {
+            assert moved.transform.x == orig_x + 120
+            assert moved.transform.y == orig_y + 80
+        } else {
+            assert false
+        }
+
+        // Undo restores previous coordinates, Redo re-applies
+        update(mut s, .Undo, mut cmds)
+        if s.selected_source() is .Some(undone) {
+            assert undone.transform.x == orig_x
+        } else {
+            assert false
+        }
+        update(mut s, .Redo, mut cmds)
+        if s.selected_source() is .Some(redone) {
+            assert redone.transform.x == orig_x + 120
+        } else {
+            assert false
+        }
+
+        // Fit & Stretch transforms
+        update(mut s, .StretchToScreen, mut cmds)
+        if s.selected_source() is .Some(st) {
+            assert st.transform.x == 0 && st.transform.y == 0 && st.transform.width == 1920 && st.transform.height == 1080
+        } else {
+            assert false
+        }
+    } else {
+        assert false
+    }
+}
+
+test "multi-select and multi-delete work for scenes and sources while keeping SVG toolbars visible" {
+    let s = StudioState.new(.LinuxVulkan)
+    let cmds = ui.Cmds<Msg>.new()
+
+    for _ in 0..8 {
+        update(mut s, .AddScene, mut cmds)
+    }
+    assert s.scenes.len() == 9
+
+    let w = ui.Scene.open<Msg>(4096, 937.0, 1018.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+
+    let root = ui.key("studio_stack").child("studio_root")
+    let dock = w.rect_of(root.child("docks").child("docks_top").child("dock_scenes")) ?? ui.Rect.zero()
+    let tb = w.rect_of(root.child("docks").child("docks_top").child("dock_scenes").child("scenes_tb")) ?? ui.Rect.zero()
+    assert tb.h >= 24.0
+    assert tb.y + tb.h <= dock.y + dock.h + 1.0
+
+    // Multi-select scenes via Ctrl+Click and Shift+Click, then delete
+    update(mut s, .ClickScene { idx: 3, toggle: false, range: false }, mut cmds)
+    update(mut s, .ClickScene { idx: 5, toggle: true, range: false }, mut cmds)
+    assert s.selected_scene_ids.len() == 2
+    update(mut s, .ClickScene { idx: 7, toggle: false, range: true }, mut cmds)
+    assert s.selected_scene_ids.len() == 3
+    update(mut s, .DeleteFocusedSelection, mut cmds)
+    assert s.scenes.len() == 6
+
+    // Select all scenes and delete keeps at least 1 scene
+    update(mut s, .SelectAllFocused, mut cmds)
+    update(mut s, .DeleteFocusedSelection, mut cmds)
+    assert s.scenes.len() == 1
+
+    // Add 3 sources, multi-select 2, delete both
+    update(mut s, .OpenAddSourceKind { kind: .ColorMatte }, mut cmds)
+    update(mut s, .SetDraftSourceName { text: "BG" }, mut cmds)
+    update(mut s, .ConfirmAddSource, mut cmds)
+    update(mut s, .OpenAddSourceKind { kind: .TextFreeType }, mut cmds)
+    update(mut s, .SetDraftSourceName { text: "Title" }, mut cmds)
+    update(mut s, .ConfirmAddSource, mut cmds)
+    update(mut s, .OpenAddSourceKind { kind: .BrowserSource }, mut cmds)
+    update(mut s, .SetDraftSourceName { text: "Alert" }, mut cmds)
+    update(mut s, .ConfirmAddSource, mut cmds)
+
+    if s.active_scene() is .Some(sc) {
+        assert sc.sources.len() == 3
+        let id0 = sc.sources[0].id.clone()
+        let id2 = sc.sources[2].id.clone()
+        update(mut s, .ClickSource { id: id0, toggle: false, range: false }, mut cmds)
+        update(mut s, .ClickSource { id: id2, toggle: true, range: false }, mut cmds)
+        assert s.selected_source_ids.len() == 2
+        update(mut s, .DeleteFocusedSelection, mut cmds)
+    }
+    if s.active_scene() is .Some(after) {
+        assert after.sources.len() == 1
+        assert after.sources[0].name == "Title"
+    } else {
+        assert false
+    }
+}
+
+test "studio mode T-Bar, filters, advanced audio, replay buffer, and 7-tab settings work" {
+    let s = StudioState.new(.LinuxVulkan)
+    let cmds = ui.Cmds<Msg>.new()
+    update(mut s, .AddScene, mut cmds)
+    update(mut s, .SelectScene { idx: 0 }, mut cmds)
+
+    // Studio mode + T-Bar completion swaps Preview and Program
+    update(mut s, .ToggleStudioMode, mut cmds)
+    assert s.studio_mode && s.program_idx == 0 && s.preview_idx == 1
+    update(mut s, .SetTbar { pct: 50 }, mut cmds)
+    assert s.tbar_pct == 50
+    update(mut s, .SetTbar { pct: 100 }, mut cmds)
+    assert s.program_idx == 1 && s.preview_idx == 0 && s.tbar_pct == 0
+
+    // Filters on source
+    update(mut s, .OpenAddSourceKind { kind: .DisplayCapture }, mut cmds)
+    update(mut s, .ConfirmAddSource, mut cmds)
+    update(mut s, .AddFilter { kind: .ColorCorrection }, mut cmds)
+    update(mut s, .AddFilter { kind: .ChromaKey }, mut cmds)
+    if s.selected_source() is .Some(src) {
+        assert src.filters.len() == 2
+    } else {
+        assert false
+    }
+    update(mut s, .ToggleFilterEnabled { idx: 0 }, mut cmds)
+    update(mut s, .RemoveFilter { idx: 1 }, mut cmds)
+    if s.selected_source() is .Some(src2) {
+        assert src2.filters.len() == 1 && !src2.filters[0].enabled
+    } else {
+        assert false
+    }
+
+    // Recording pause & replay buffer
+    update(mut s, .ToggleRecording, mut cmds)
+    update(mut s, .ToggleRecordingPause, mut cmds)
+    assert s.is_recording && s.recording_paused
+    update(mut s, .ToggleReplayBuffer, mut cmds)
+    update(mut s, .SaveReplay, mut cmds)
+    assert s.replays_saved == 1
+
+    // Render every settings tab + modals headless to verify zero layout/node crashes
+    let w = ui.Scene.open<Msg>(4096, 1440.0, 860.0)
+    let sh = ui.FakeShell {}
+    update(mut s, .OpenSettings, mut cmds)
+    let tabs: [SettingsTab; 7] = [.General, .Stream, .Output, .Audio, .Video, .Hotkeys, .Advanced]
+    for tab in tabs {
+        update(mut s, .SetSettingsTab { tab }, mut cmds)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    }
+    update(mut s, .OpenAdvancedAudio, mut cmds)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    update(mut s, .OpenSourceFilters, mut cmds)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    update(mut s, .OpenEditTransform, mut cmds)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    update(mut s, .CloseModal, mut cmds)
+    update(mut s, .ToggleMultiview, mut cmds)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "host display, window, pactl, and P6 PPM capture parsers work and DisplayCapture opens picker" {
+    let mon_json = "[{\"id\":0,\"name\":\"DP-1\",\"model\":\"MonitorA\",\"width\":2560,\"height\":1440,\"refreshRate\":239.998,\"x\":1920,\"y\":0,\"disabled\":false},{\"id\":1,\"name\":\"HDMI-A-1\",\"model\":\"MonitorB\",\"width\":1920,\"height\":1080,\"refreshRate\":165.0,\"x\":0,\"y\":0,\"disabled\":false}]"
+    let displays = parse_hypr_monitors(mon_json)
+    assert displays.len() == 3
+    assert displays[0].id == "DP-1" && displays[0].width == 2560 && displays[0].refresh_hz == 240
+    assert displays[1].id == "HDMI-A-1"
+    assert displays[2].id == "ALL"
+
+    // Ensure embedded JSON-like text inside window title cannot spoof top-level fields
+    let cli_json = "[{\"address\":\"0x123\",\"mapped\":true,\"hidden\":false,\"at\":[100,50],\"size\":[1280,720],\"class\":\"firefox\",\"title\":\"OBS \\\"hidden\\\":true Docs\"},{\"address\":\"0x456\",\"mapped\":true,\"hidden\":false,\"at\":[100,50],\"size\":[1280,720],\"class\":\"kitty\",\"title\":\"zsh\"}]"
+    let wins = parse_hypr_clients(cli_json)
+    assert wins.len() == 2
+    assert wins[0].app_class == "firefox" && wins[0].geometry == "100,50 1280x720"
+    // Two windows with identical geometry MUST have distinct target_spec() so only one highlights
+    assert wins[0].target_spec() != wins[1].target_spec()
+    assert extract_window_geometry(wins[1].target_spec()) == "100,50 1280x720"
+
+    // Validate grim flag-injection & geometry guards
+    assert is_safe_output_name("DP-1") && is_safe_output_name("HDMI-A-1")
+    assert !is_safe_output_name("-t") && !is_safe_output_name("") && !is_safe_output_name("DP-1;rm")
+    assert is_safe_geometry("1934,48 1892x1018") && is_safe_geometry("-10,0 1280x720")
+    assert !is_safe_geometry("-t ppm") && !is_safe_geometry("100,50")
+
+    let pactl_raw = "43\tusb_mic\tPipeWire\tfloat32le 1ch\tSUSPENDED\n66\talsa_output.pci-0000_13_00.6.analog-stereo.monitor\tPipeWire\ts32le\tIDLE\n"
+    let mics = parse_pactl_short(pactl_raw, true)
+    assert mics.len() == 1 && mics[0].id == "usb_mic"
+
+    // Minimal 2x1 binary P6 PPM -> 8-byte RGBA8; oversized headers cleanly return .None
+    let ppm: Vec<u8> = [80u8, 54u8, 10u8, 50u8, 32u8, 49u8, 10u8, 50u8, 53u8, 53u8, 10u8, 255u8, 0u8, 128u8, 10u8, 20u8, 30u8]
+    if decode_ppm_p6_to_rgba(ppm) is .Some((pw, ph, rgba)) {
+        assert pw == 2 && ph == 1 && rgba.len() == 8
+        assert rgba[0] == 255u8 && rgba[2] == 128u8 && rgba[3] == 255u8
+        assert rgba[4] == 10u8 && rgba[6] == 30u8 && rgba[7] == 255u8
+    } else {
+        assert false
+    }
+    let huge_ppm: Vec<u8> = [80u8, 54u8, 10u8, 57u8, 57u8, 57u8, 57u8, 57u8, 57u8, 57u8, 57u8, 57u8, 57u8, 32u8, 49u8, 10u8, 50u8, 53u8, 53u8, 10u8]
+    assert decode_ppm_p6_to_rgba(huge_ppm) is .None
+
+    // Adding DisplayCapture auto-picks first detected monitor and opens Properties picker
+    let s = StudioState.new(.LinuxVulkan)
+    s.catalog.displays = move displays
+    let cmds = ui.Cmds<Msg>.new()
+    update(mut s, .OpenAddSourceKind { kind: .DisplayCapture }, mut cmds)
+    update(mut s, .ConfirmAddSource, mut cmds)
+    assert s.active_modal == .SourceProps
+    assert s.draft_media_path == "DP-1"
+    update(mut s, .SelectCaptureTarget { path: "HDMI-A-1", label: "HDMI-A-1", width: 1920, height: 1080 }, mut cmds)
+    assert s.draft_media_path == "HDMI-A-1"
+    assert s.pending_capture
+}

@@ -1,0 +1,192 @@
+/// Authentic 7-tab OBS Studio Settings dialog (General, Stream, Output, Audio,
+/// Video, Hotkeys, Advanced) with left sidebar rail and SVG icons.
+namespace bloodcast_ui
+
+priv fn settings_nav_item(mut v: ui.View<Msg>, key: str, icon: ObsIcon, label: str, tab: SettingsTab, active: bool) {
+    let btn_st = v.style(ui.Style {
+        bg: .Some(if active { col_row_selected() } else { ui.Color.clear() })
+        hover_bg: .Some(if active { col_row_selected_hover() } else { col_row_hover() })
+        pressed_bg: .Some(col_row_selected())
+        radius: 3.0
+    })
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 } }) { mut v =>
+        v.button_box("btn", "", .Fill, .Fill, btn_st, .SetSettingsTab { tab })
+        v.row("ov", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.decorative()
+            svg_icon(mut v, "ic", icon, 14.0, if active { col_text() } else { col_text_secondary() })
+            v.text("lbl", label, v.style(style_text(12.0, col_text())))
+        }
+    }
+}
+
+pub fn draw_settings_modal(s: StudioState, mut v: ui.View<Msg>) {
+    obs_dialog(mut v, "dlg_settings", s.active_modal == .Settings, "Settings") { mut v =>
+        v.col("root", ui.Box { w: .Fixed { pt: 640.0 }, h: .Hug, gap: 10.0 }) { mut v =>
+            v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: 340.0 }, gap: 10.0 }) { mut v =>
+                // Left OBS Settings Sidebar
+                v.col("nav", ui.Box { w: .Fixed { pt: 148.0 }, h: .Fill, gap: 2.0, style: v.style(style_list_well()) }) { mut v =>
+                    settings_nav_item(mut v, "t_gen", .Settings, "General", .General, s.settings_tab == .General)
+                    settings_nav_item(mut v, "t_str", .Globe, "Stream", .Stream, s.settings_tab == .Stream)
+                    settings_nav_item(mut v, "t_out", .Film, "Output", .Output, s.settings_tab == .Output)
+                    settings_nav_item(mut v, "t_aud", .VolumeOn, "Audio", .Audio, s.settings_tab == .Audio)
+                    settings_nav_item(mut v, "t_vid", .Monitor, "Video", .Video, s.settings_tab == .Video)
+                    settings_nav_item(mut v, "t_hot", .Sliders, "Hotkeys", .Hotkeys, s.settings_tab == .Hotkeys)
+                    settings_nav_item(mut v, "t_adv", .Stats, "Advanced", .Advanced, s.settings_tab == .Advanced)
+                }
+
+                // Right Tab Content
+                v.scroll("pane", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(6.0) }) { mut v =>
+                    let lbl = v.style(style_text(11.0, col_text_secondary()))
+                    match s.settings_tab {
+                        .General => {
+                            v.text("h", "General", v.style(style_heading(13.0, col_text())))
+                            obs_checkbox(mut v, "sw_snap", "Enable source alignment snapping", s.snapping_enabled, .ToggleSnapping)
+                            obs_checkbox(mut v, "sw_tb", "Show Source Toolbar", s.show_source_toolbar, .ToggleSourceToolbar)
+                            obs_checkbox(mut v, "sw_sb", "Show Status Bar", s.show_status_bar, .ToggleStatusBar)
+                            obs_checkbox(mut v, "sw_top", "Always on Top", s.always_on_top, .ToggleAlwaysOnTop)
+                            v.text("bk_l", "GPU Graphics Backend", lbl)
+                            v.row("bk_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("sb_vk", "Linux Vulkan", .Fill, .Fixed { pt: 26.0 }, v.style(style_tool_btn(s.backend == .LinuxVulkan)), .SetBackend { backend: .LinuxVulkan })
+                                v.button_box("sb_dx", "Windows DX12", .Fill, .Fixed { pt: 26.0 }, v.style(style_tool_btn(s.backend == .WindowsDx12)), .SetBackend { backend: .WindowsDx12 })
+                                v.button_box("sb_mt", "macOS Metal", .Fill, .Fixed { pt: 26.0 }, v.style(style_tool_btn(s.backend == .MacosMetal)), .SetBackend { backend: .MacosMetal })
+                            }
+                        }
+                        .Stream => {
+                            v.text("h", "Stream", v.style(style_heading(13.0, col_text())))
+                            v.text("sl", "Service", lbl)
+                            v.row("sr", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("sv_tw", "Twitch", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.stream_service == "Twitch")), .SetStreamService { service: "Twitch" })
+                                v.button_box("sv_yt", "YouTube", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.stream_service == "YouTube")), .SetStreamService { service: "YouTube" })
+                                v.button_box("sv_cu", "Custom RTMP", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.stream_service == "Custom RTMP")), .SetStreamService { service: "Custom RTMP" })
+                            }
+                            v.text("srv_l", "Server", lbl)
+                            v.field("f_srv", "Server URL", s.stream_server, ui.FieldSpec { style: v.style(style_field()) }) { move text =>
+                                .SetStreamServer { server: text }
+                            }
+                            v.text("key_l", "Stream Key", lbl)
+                            v.field("f_key", "Stream Key", s.stream_key, ui.FieldSpec { style: v.style(style_field()) }) { move text =>
+                                .SetStreamKey { key: text }
+                            }
+                        }
+                        .Output => {
+                            v.text("h", "Output", v.style(style_heading(13.0, col_text())))
+                            v.text("vb_l", "Video Bitrate", lbl)
+                            v.row("vb_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("b35", "3500 kbps", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.bitrate_kbps == 3500)), .SetBitrate { kbps: 3500 })
+                                v.button_box("b60", "6000 kbps", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.bitrate_kbps == 6000)), .SetBitrate { kbps: 6000 })
+                                v.button_box("b90", "9000 kbps", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.bitrate_kbps == 9000)), .SetBitrate { kbps: 9000 })
+                                v.button_box("b15", "15000 kbps", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.bitrate_kbps == 15000)), .SetBitrate { kbps: 15000 })
+                            }
+                            v.text("enc_l", "Video Encoder", lbl)
+                            v.row("enc_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("e_va", "VA-API HEVC", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.encoder_name == "VA-API HEVC (Hardware)")), .SetEncoderName { name: "VA-API HEVC (Hardware)" })
+                                v.button_box("e_nv", "NVENC HEVC", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.encoder_name == "NVIDIA NVENC HEVC")), .SetEncoderName { name: "NVIDIA NVENC HEVC" })
+                                v.button_box("e_x2", "x264", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.encoder_name == "x264")), .SetEncoderName { name: "x264" })
+                            }
+                            v.text("rp_l", "Recording Path", lbl)
+                            v.field("f_rp", "Recording Path", s.recording_path, ui.FieldSpec { style: v.style(style_field()) }) { move text =>
+                                .SetRecordingPath { path: text }
+                            }
+                            v.text("rf_l", "Recording Format", lbl)
+                            v.row("rf_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("fm_mkv", "mkv", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.recording_format == "mkv")), .SetRecordingFormat { fmt: "mkv" })
+                                v.button_box("fm_mp4", "mp4", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.recording_format == "mp4")), .SetRecordingFormat { fmt: "mp4" })
+                                v.button_box("fm_mov", "mov", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.recording_format == "mov")), .SetRecordingFormat { fmt: "mov" })
+                            }
+                            obs_checkbox(mut v, "sw_rpl", "Enable Replay Buffer (${s.replay_buffer_secs} s)", s.replay_buffer_enabled, .ToggleReplayBufferSetting)
+                        }
+                        .Audio => {
+                            v.text("h", "Audio", v.style(style_heading(13.0, col_text())))
+                            v.text("sr_l", "Sample Rate", lbl)
+                            v.row("sr_r", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                                v.button_box("hz44", "44.1 kHz", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.audio_sample_rate == 44100)), .SetAudioSampleRate { hz: 44100 })
+                                v.button_box("hz48", "48 kHz", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.audio_sample_rate == 48000)), .SetAudioSampleRate { hz: 48000 })
+                            }
+                            v.text("ch_l", "Channels", lbl)
+                            v.row("ch_r", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                                v.button_box("ch_m", "Mono", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.audio_channels == "Mono")), .SetAudioChannels { ch: "Mono" })
+                                v.button_box("ch_s", "Stereo", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.audio_channels == "Stereo")), .SetAudioChannels { ch: "Stereo" })
+                                v.button_box("ch_5", "5.1", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.audio_channels == "5.1")), .SetAudioChannels { ch: "5.1" })
+                            }
+                            v.text("ab_l", "Audio Bitrate", lbl)
+                            v.row("ab_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("ab128", "128 kbps", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.audio_bitrate_kbps == 128)), .SetAudioBitrate { kbps: 128 })
+                                v.button_box("ab160", "160 kbps", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.audio_bitrate_kbps == 160)), .SetAudioBitrate { kbps: 160 })
+                                v.button_box("ab320", "320 kbps", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.audio_bitrate_kbps == 320)), .SetAudioBitrate { kbps: 320 })
+                            }
+                        }
+                        .Video => {
+                            v.text("h", "Video", v.style(style_heading(13.0, col_text())))
+                            v.text("br_l", "Base (Canvas) Resolution", lbl)
+                            v.row("br_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("r720", "1280x720", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.resolution == .P720)), .SetResolution { preset: .P720 })
+                                v.button_box("r1080", "1920x1080", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.resolution == .P1080)), .SetResolution { preset: .P1080 })
+                                v.button_box("r1440", "2560x1440", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.resolution == .P1440)), .SetResolution { preset: .P1440 })
+                                v.button_box("r2160", "3840x2160", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.resolution == .P2160)), .SetResolution { preset: .P2160 })
+                            }
+                            v.text("or_l", "Output (Scaled) Resolution", lbl)
+                            v.row("or_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("o720", "1280x720", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.output_resolution == .P720)), .SetOutputResolution { preset: .P720 })
+                                v.button_box("o1080", "1920x1080", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.output_resolution == .P1080)), .SetOutputResolution { preset: .P1080 })
+                                v.button_box("o1440", "2560x1440", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.output_resolution == .P1440)), .SetOutputResolution { preset: .P1440 })
+                                v.button_box("o2160", "3840x2160", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.output_resolution == .P2160)), .SetOutputResolution { preset: .P2160 })
+                            }
+                            v.text("df_l", "Downscale Filter", lbl)
+                            v.row("df_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("df_bi", "Bilinear", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.downscale_filter == "Bilinear")), .SetDownscaleFilter { name: "Bilinear" })
+                                v.button_box("df_bc", "Bicubic", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.downscale_filter == "Bicubic")), .SetDownscaleFilter { name: "Bicubic" })
+                                v.button_box("df_la", "Lanczos", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.downscale_filter == "Lanczos")), .SetDownscaleFilter { name: "Lanczos" })
+                            }
+                            v.text("fp_l", "Common FPS Values", lbl)
+                            v.row("fp_r", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                                v.button_box("f30", "30", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.fps == 30)), .SetFps { fps: 30 })
+                                v.button_box("f60", "60", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.fps == 60)), .SetFps { fps: 60 })
+                                v.button_box("f120", "120", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.fps == 120)), .SetFps { fps: 120 })
+                            }
+                        }
+                        .Hotkeys => {
+                            v.text("h", "Hotkeys", v.style(style_heading(13.0, col_text())))
+                            let m = v.style(style_mono(10.5, col_text_secondary()))
+                            v.text("hk1", "Ctrl+Z / Ctrl+Y   Undo / Redo", m)
+                            v.text("hk2", "Ctrl+C / Ctrl+V   Copy / Paste Source", m)
+                            v.text("hk3", "Ctrl+A            Select All in Focused Dock", m)
+                            v.text("hk4", "Delete/Backspace  Remove Selected Scenes/Sources", m)
+                            v.text("hk5", "Ctrl+E            Edit Transform", m)
+                            v.text("hk6", "Ctrl+F / Ctrl+S   Fit / Stretch to Screen", m)
+                            v.text("hk7", "Ctrl+D / Ctrl+R   Center / Reset Transform", m)
+                            v.text("hk8", "Ctrl+M / Space    Toggle Studio Mode / Transition", m)
+                            v.text("hk9", "Ctrl+, / F11      Settings / Fullscreen", m)
+                        }
+                        .Advanced => {
+                            v.text("h", "Advanced", v.style(style_heading(13.0, col_text())))
+                            v.text("cs_l", "Color Space", lbl)
+                            v.row("cs_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("cs709", "Rec. 709", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.color_space == "Rec. 709")), .SetColorSpace { space: "Rec. 709" })
+                                v.button_box("cs2100", "Rec. 2100 (PQ)", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.color_space == "Rec. 2100 (PQ)")), .SetColorSpace { space: "Rec. 2100 (PQ)" })
+                                v.button_box("cssrgb", "sRGB", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.color_space == "sRGB")), .SetColorSpace { space: "sRGB" })
+                            }
+                            v.text("cr_l", "Color Range", lbl)
+                            v.row("cr_r", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.button_box("cr_lim", "Limited", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.color_range == "Limited")), .SetColorRange { range: "Limited" })
+                                v.button_box("cr_ful", "Full", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(s.color_range == "Full")), .SetColorRange { range: "Full" })
+                            }
+                            let spec = bloodcast_gpu.pipeline_for_backend(s.backend)
+                            let (rw, rh) = s.resolution.dimensions()
+                            let layout = bloodcast_gpu.RowLayout.compute(rw, rh, 4, bloodcast_gpu.GPU_ROW_ALIGN)
+                            let pitch = if layout is .Some(l) { l.bytes_per_row } else { 0 }
+                            v.col("adv_gpu", ui.Box { w: .Fill, h: .Hug, gap: 3.0, pad: ui.Insets.all(8.0), style: v.style(style_list_well()) }) { mut v =>
+                                v.text("ag1", "Renderer: ${spec.graphics_api}", v.style(style_mono(10.0, col_text_secondary())))
+                                v.text("ag2", "Row Pitch: ${pitch} B (256B aligned) · ${spec.ring_slots}-slot FrameRing", v.style(style_mono(10.0, col_text_secondary())))
+                            }
+                        }
+                    }
+                }
+            }
+
+            v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                v.space()
+                v.button_box("ok", "OK", .Fixed { pt: 90.0 }, .Fixed { pt: 28.0 }, v.style(style_primary_btn(false)), .CloseModal)
+            }
+        }
+    }
+}

@@ -2,17 +2,17 @@
 set -euo pipefail
 
 # Open Bloodcast Software — Cross-Platform Native Build Script
-# Requires Blood 0.0.19+ (`blood --version`) and Clang 16+ / platform SDKs.
+# Requires Blood 0.0.26+ (`blood --version`) and Clang 16+ / platform SDKs (Wayland/XCB/wgpu-native on Linux).
 
 BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
 if ! command -v "$BLOOD_BIN" >/dev/null 2>&1; then
   BLOOD_BIN="blood"
 fi
 
-echo "==> Checking workspace and running pure-Blood unit tests..."
+echo "==> Checking workspace and running Blood unit tests..."
 "$BLOOD_BIN" check
 "$BLOOD_BIN" lint
-"$BLOOD_BIN" test --engine vm
+"$BLOOD_BIN" test
 
 echo "==> Cross-compilation commands (requires target sysroot + Clang 16+):"
 echo "  Linux x86-64 (Vulkan):  $BLOOD_BIN build bloodcast_studio.main --target x86_64-unknown-linux-gnu -o dist/bloodcast-linux-x64"

@@ -1,0 +1,2199 @@
+/// Complete 1-to-1 OBS Studio state algebra, undo/redo history, multi-select,
+/// direct canvas drag/resize, transforms, filters, audio properties, and settings.
+namespace bloodcast_ui
+
+@derive(Copy, Eq, Show)
+pub enum TopMenu {
+    None
+    File
+    Edit
+    View
+    Docks
+    Profile
+    SceneCollection
+    Tools
+    Help
+}
+
+@derive(Eq, Show)
+pub enum ContextMenu {
+    None
+    Canvas
+    Scene
+    Source
+    Mixer { bus_id: str }
+}
+
+@derive(Copy, Eq, Show)
+pub enum RenameTarget {
+    Scene
+    Source
+    Profile
+    Collection
+}
+
+@derive(Copy, Eq, Show)
+pub enum ActiveModal {
+    None
+    AddSource
+    SourceProps
+    EditTransform
+    SourceFilters
+    AdvancedAudio
+    Settings
+    Rename { target: RenameTarget }
+    Stats
+    OutputTimer
+    AutoConfig
+    ExportJson
+    About
+}
+
+@derive(Copy, Eq, Show)
+pub enum SettingsTab {
+    General
+    Stream
+    Output
+    Audio
+    Video
+    Hotkeys
+    Advanced
+}
+
+@derive(Copy, Eq, Show)
+pub enum FocusDock {
+    Scenes
+    Sources
+}
+
+@derive(Copy, Eq, Show)
+pub enum ResolutionPreset {
+    P720
+    P1080
+    P1440
+    P2160
+}
+
+@derive(Copy, Eq, Show)
+pub enum CanvasDragMode {
+    None
+    Move
+    ResizeNW
+    ResizeNE
+    ResizeSW
+    ResizeSE
+}
+
+pub fn ResolutionPreset.dimensions(preset: ResolutionPreset) -> (u64, u64) {
+    match preset {
+        .P720 => (1280, 720)
+        .P1080 => (1920, 1080)
+        .P1440 => (2560, 1440)
+        .P2160 => (3840, 2160)
+    }
+}
+
+pub fn ResolutionPreset.label(preset: ResolutionPreset) -> str {
+    match preset {
+        .P720 => "1280x720"
+        .P1080 => "1920x1080"
+        .P1440 => "2560x1440"
+        .P2160 => "3840x2160"
+    }
+}
+
+pub fn transition_label(kind: bloodcast_core.TransitionKind) -> str {
+    match kind {
+        .Cut => "Cut"
+        .Fade => "Fade"
+        .Swipe => "Swipe"
+        .SlideLeft => "Slide"
+        .Stinger => "Stinger"
+        .FadeToColor => "Fade to Color"
+        .LumaWipe => "Luma Wipe"
+        .BloodWipe => "Wipe"
+    }
+}
+
+pub fn source_kind_label(kind: bloodcast_core.SourceKind) -> str {
+    match kind {
+        .AudioInputCapture => "Audio Input Capture"
+        .AudioOutputCapture => "Audio Output Capture"
+        .BrowserSource => "Browser"
+        .ColorMatte => "Color Source"
+        .DisplayCapture => "Display Capture"
+        .GameCapture => "Game Capture"
+        .ImageSource => "Image"
+        .ImageSlideShow => "Image Slide Show"
+        .MediaSource => "Media Source"
+        .NestedScene => "Scene"
+        .TextFreeType => "Text (FreeType 2)"
+        .VideoCaptureDevice => "Video Capture Device (V4L2)"
+        .WindowCapture => "Window Capture"
+        .SourceGroup => "Group"
+        .CameraFeed => "Video Capture Device"
+        .ImageBackdrop => "Image"
+        .LowerThird => "Text Overlay"
+        .GridOverlay => "Scene Grid"
+        .CountdownClock => "Countdown"
+        .AudioVisualizer => "Audio Spectrum"
+    }
+}
+
+pub fn filter_kind_label(kind: bloodcast_core.FilterKind) -> str {
+    match kind {
+        .CropPad => "Crop/Pad"
+        .ColorCorrection => "Color Correction"
+        .ChromaKey => "Chroma Key"
+        .ColorKey => "Color Key"
+        .Sharpen => "Sharpen"
+        .Scroll => "Scroll"
+        .ImageMask => "Image Mask/Blend"
+        .Gain => "Gain"
+        .NoiseSuppression => "Noise Suppression"
+        .NoiseGate => "Noise Gate"
+        .Compressor => "Compressor"
+        .Limiter => "Limiter"
+    }
+}
+
+pub fn monitor_mode_label(mode: bloodcast_core.MonitorMode) -> str {
+    match mode {
+        .Off => "Monitor Off"
+        .MonitorOnly => "Monitor Only (mute output)"
+        .MonitorAndOutput => "Monitor and Output"
+    }
+}
+
+pub fn backend_short_label(backend: bloodcast_gpu.GpuBackend) -> str {
+    match backend {
+        .LinuxVulkan => "Vulkan 1.3"
+        .WindowsDx12 => "Direct3D 12"
+        .MacosMetal => "Metal 3"
+    }
+}
+
+@derive(Eq)
+pub struct StudioState {
+    pub scenes: Vec<bloodcast_core.BroadcastScene>
+    pub program_idx: u64
+    pub preview_idx: u64
+    pub selected_scene_ids: Vec<str>
+    pub scene_anchor_idx: u64
+    pub selected_source_id: str
+    pub selected_source_ids: Vec<str>
+    pub source_anchor_id: str
+    pub focused_dock: FocusDock
+    pub audio_buses: Vec<bloodcast_core.AudioBus>
+    pub studio_mode: bool
+    pub multiview_mode: bool
+    pub fade_to_black: bool
+    pub tbar_pct: u64
+    pub transition_kind: bloodcast_core.TransitionKind
+    pub transition_ms: u64
+    pub is_streaming: bool
+    pub is_recording: bool
+    pub recording_paused: bool
+    pub replay_buffer_enabled: bool
+    pub replay_buffer_active: bool
+    pub replay_buffer_secs: u64
+    pub replays_saved: u64
+    pub virtual_cam_active: bool
+    pub stream_ticks: u64
+    pub record_ticks: u64
+    pub tick_count: u64
+    pub countdown_secs: u64
+    pub backend: bloodcast_gpu.GpuBackend
+    pub resolution: ResolutionPreset
+    pub output_resolution: ResolutionPreset
+    pub fps: u64
+    pub bitrate_kbps: u64
+    pub audio_bitrate_kbps: u64
+    pub audio_sample_rate: u64
+    pub audio_channels: str
+    pub stream_service: str
+    pub stream_server: str
+    pub stream_key: str
+    pub encoder_name: str
+    pub recording_path: str
+    pub recording_format: str
+    pub downscale_filter: str
+    pub color_format: str
+    pub color_space: str
+    pub color_range: str
+    pub snapping_enabled: bool
+    pub preview_locked: bool
+    pub always_on_top: bool
+    pub docks_locked: bool
+    pub show_source_toolbar: bool
+    pub show_status_bar: bool
+    pub show_dock_scenes: bool
+    pub show_dock_sources: bool
+    pub show_dock_mixer: bool
+    pub show_dock_transitions: bool
+    pub show_dock_controls: bool
+    pub show_dock_stats: bool
+    pub profiles: Vec<str>
+    pub active_profile_idx: u64
+    pub collections: Vec<str>
+    pub active_collection_idx: u64
+    pub output_timer_stream_mins: u64
+    pub output_timer_rec_mins: u64
+    pub open_menu: TopMenu
+    pub context_menu: ContextMenu
+    pub ctx_x: f32
+    pub ctx_y: f32
+    pub active_modal: ActiveModal
+    pub settings_tab: SettingsTab
+    pub drag_mode: CanvasDragMode
+    pub drag_source_id: str
+    pub drag_origin_tf: bloodcast_core.Transform
+    pub undo_stack: Vec<Vec<bloodcast_core.BroadcastScene>>
+    pub redo_stack: Vec<Vec<bloodcast_core.BroadcastScene>>
+    pub clipboard_source: Option<bloodcast_core.SceneSource>
+    pub clipboard_transform: Option<bloodcast_core.Transform>
+    pub clipboard_filters: Vec<bloodcast_core.SourceFilter>
+    pub draft_source_name: str
+    pub draft_source_kind: bloodcast_core.SourceKind
+    pub draft_headline: str
+    pub draft_subline: str
+    pub draft_opacity: u64
+    pub draft_color_hex: u32
+    pub draft_media_path: str
+    pub draft_font_size: u64
+    pub draft_target_scene_id: str
+    pub draft_capture_cursor: bool
+    pub draft_loop_media: bool
+    pub draft_rename_text: str
+    pub selected_filter_idx: u64
+    pub next_custom_id: u64
+    pub status_notice: str
+    pub catalog: CaptureCatalog
+    pub capture_textures: Vec<CaptureTex>
+    pub live_capture_enabled: bool
+    pub pending_discover: bool
+    pub pending_capture: bool
+}
+
+/// Initializes a clean stock OBS Studio workspace (single empty black Scene + Desktop Audio & Mic/Aux).
+pub fn StudioState.new(backend: bloodcast_gpu.GpuBackend) -> StudioState {
+    let initial_scene = bloodcast_core.BroadcastScene {
+        id: "scene-1"
+        name: "Scene"
+        category: "OBS"
+        upstream_repo: "obsproject/obs-studio"
+        upstream_license: "GPL-2.0"
+        transition: .Fade
+        transition_ms: 300
+        sources: []
+    }
+    let encoder_default = match backend {
+        .LinuxVulkan => "VA-API HEVC (Hardware)"
+        .WindowsDx12 => "NVIDIA NVENC HEVC"
+        .MacosMetal => "Apple VT HEVC Hardware"
+    }
+    StudioState {
+        scenes: [move initial_scene]
+        program_idx: 0
+        preview_idx: 0
+        selected_scene_ids: ["scene-1"]
+        scene_anchor_idx: 0
+        selected_source_id: ""
+        selected_source_ids: []
+        source_anchor_id: ""
+        focused_dock: .Scenes
+        audio_buses: bloodcast_core.default_audio_buses()
+        studio_mode: false
+        multiview_mode: false
+        fade_to_black: false
+        tbar_pct: 0
+        transition_kind: .Fade
+        transition_ms: 300
+        is_streaming: false
+        is_recording: false
+        recording_paused: false
+        replay_buffer_enabled: true
+        replay_buffer_active: false
+        replay_buffer_secs: 20
+        replays_saved: 0
+        virtual_cam_active: false
+        stream_ticks: 0
+        record_ticks: 0
+        tick_count: 0
+        countdown_secs: 300
+        backend
+        resolution: .P1080
+        output_resolution: .P1080
+        fps: 60
+        bitrate_kbps: 6000
+        audio_bitrate_kbps: 160
+        audio_sample_rate: 48000
+        audio_channels: "Stereo"
+        stream_service: "Twitch"
+        stream_server: "Auto (Recommended)"
+        stream_key: ""
+        encoder_name: encoder_default
+        recording_path: "~/Videos"
+        recording_format: "mkv"
+        downscale_filter: "Lanczos"
+        color_format: "NV12"
+        color_space: "Rec. 709"
+        color_range: "Limited"
+        snapping_enabled: true
+        preview_locked: false
+        always_on_top: false
+        docks_locked: false
+        show_source_toolbar: true
+        show_status_bar: true
+        show_dock_scenes: true
+        show_dock_sources: true
+        show_dock_mixer: true
+        show_dock_transitions: true
+        show_dock_controls: true
+        show_dock_stats: false
+        profiles: ["Untitled"]
+        active_profile_idx: 0
+        collections: ["Untitled"]
+        active_collection_idx: 0
+        output_timer_stream_mins: 0
+        output_timer_rec_mins: 0
+        open_menu: .None
+        context_menu: .None
+        ctx_x: 200.0
+        ctx_y: 200.0
+        active_modal: .None
+        settings_tab: .General
+        drag_mode: .None
+        drag_source_id: ""
+        drag_origin_tf: bloodcast_core.Transform.fullscreen(0)
+        undo_stack: []
+        redo_stack: []
+        clipboard_source: .None
+        clipboard_transform: .None
+        clipboard_filters: []
+        draft_source_name: "Color Source"
+        draft_source_kind: .ColorMatte
+        draft_headline: ""
+        draft_subline: ""
+        draft_opacity: 100
+        draft_color_hex: 0x284CB8u32
+        draft_media_path: ""
+        draft_font_size: 48
+        draft_target_scene_id: ""
+        draft_capture_cursor: true
+        draft_loop_media: true
+        draft_rename_text: ""
+        selected_filter_idx: 0
+        next_custom_id: 2
+        status_notice: ""
+        catalog: CaptureCatalog.empty()
+        capture_textures: []
+        live_capture_enabled: true
+        pending_discover: true
+        pending_capture: false
+    }
+}
+
+pub fn StudioState.capture_tex_for(s: StudioState, source_id: str) -> Option<CaptureTex> {
+    for tex in s.capture_textures {
+        if tex.source_id == source_id {
+            return .Some(tex.clone())
+        }
+    }
+    .None
+}
+
+pub fn StudioState.has_active_capture_source(s: StudioState) -> bool {
+    if s.active_scene() is .Some(sc) {
+        for src in sc.sources {
+            if src.visible && (src.kind == .DisplayCapture || src.kind == .WindowCapture) && !src.media_path.is_empty() {
+                return true
+            }
+        }
+    }
+    if s.studio_mode {
+        if s.program_scene() is .Some(psc) {
+            for src in psc.sources {
+                if src.visible && (src.kind == .DisplayCapture || src.kind == .WindowCapture) && !src.media_path.is_empty() {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn StudioState.active_scene_idx(s: StudioState) -> u64 {
+    let idx = if s.studio_mode { s.preview_idx } else { s.program_idx }
+    if s.scenes.len() == 0 || idx >= s.scenes.len() { 0 } else { idx }
+}
+
+pub fn StudioState.active_scene(s: StudioState) -> Option<bloodcast_core.BroadcastScene> {
+    s.scenes.get_cloned(s.active_scene_idx())
+}
+
+pub fn StudioState.program_scene(s: StudioState) -> Option<bloodcast_core.BroadcastScene> {
+    let idx = if s.program_idx < s.scenes.len() { s.program_idx } else { 0 }
+    s.scenes.get_cloned(idx)
+}
+
+pub fn StudioState.preview_scene(s: StudioState) -> Option<bloodcast_core.BroadcastScene> {
+    let idx = if s.preview_idx < s.scenes.len() { s.preview_idx } else { 0 }
+    s.scenes.get_cloned(idx)
+}
+
+pub fn StudioState.selected_source(s: StudioState) -> Option<bloodcast_core.SceneSource> {
+    let .Some(sc) = s.active_scene() else { return .None }
+    for src in sc.sources {
+        if src.id == s.selected_source_id {
+            return .Some(src.clone())
+        }
+    }
+    .None
+}
+
+pub fn StudioState.is_scene_selected(s: StudioState, scene_id: str) -> bool {
+    for id in s.selected_scene_ids {
+        if id == scene_id { return true }
+    }
+    false
+}
+
+pub fn StudioState.is_source_selected(s: StudioState, source_id: str) -> bool {
+    for id in s.selected_source_ids {
+        if id == source_id { return true }
+    }
+    false
+}
+
+pub fn StudioState.sync_selection(mut s: StudioState) {
+    sync_selected_scene_ids(mut s)
+    sync_selected_source(mut s)
+}
+
+@derive(Eq)
+pub enum Msg {
+    // Menus & Context Menus
+    ToggleTopMenu { menu: TopMenu }
+    CloseMenus
+    OpenContextMenu { menu: ContextMenu, x: f32, y: f32 }
+    ToggleFullscreen
+    // Scenes
+    SelectScene { idx: u64 }
+    ClickScene { idx: u64, toggle: bool, range: bool }
+    AddScene
+    DuplicateScene
+    RemoveScene
+    MoveScene { up: bool }
+    // Sources
+    SelectSource { id: str }
+    ClickSource { id: str, toggle: bool, range: bool }
+    OpenSourcePropsFor { id: str }
+    ToggleSourceVis { id: str }
+    ToggleSourceLock { id: str }
+    MoveSource { up: bool }
+    MoveSourceEdge { to_top: bool }
+    DeleteSelectedSource
+    SelectAllFocused
+    DeleteFocusedSelection
+    // Canvas Direct Interaction
+    CanvasClick { cx: i64, cy: i64, toggle: bool }
+    CanvasDragStart { cx: i64, cy: i64 }
+    CanvasDragMove { dcx: i64, dcy: i64 }
+    CanvasDragEnd
+    // Edit / Clipboard / Undo / Transform
+    Undo
+    Redo
+    CopySelectedSource
+    PasteSource
+    CopyTransform
+    PasteTransform
+    CopyFilters
+    PasteFilters
+    FitToScreen
+    StretchToScreen
+    CenterToScreen
+    CenterHorizontally
+    CenterVertically
+    ResetTransform
+    RotateTransform { delta_deg: i64 }
+    FlipTransform { horizontal: bool }
+    OpenEditTransform
+    StepTransformPos { dx: i64, dy: i64 }
+    StepTransformSize { dw: i64, dh: i64 }
+    StepTransformCrop { edge: u8, delta: i64 }
+    // Add & Edit Source Properties
+    OpenAddSource
+    OpenAddSourceKind { kind: bloodcast_core.SourceKind }
+    SetDraftSourceKind { kind: bloodcast_core.SourceKind }
+    SetDraftSourceName { text: str }
+    ConfirmAddSource
+    OpenSourceProps
+    SetDraftHeadline { text: str }
+    SetDraftSubline { text: str }
+    SetDraftOpacity { pct: u64 }
+    SetDraftColorHex { hex: u32 }
+    SetDraftMediaPath { text: str }
+    StepDraftFontSize { delta: i64 }
+    SetDraftTargetScene { id: str }
+    ToggleDraftCaptureCursor
+    ToggleDraftLoopMedia
+    SaveSourceProps
+    // Source Filters
+    OpenSourceFilters
+    AddFilter { kind: bloodcast_core.FilterKind }
+    RemoveFilter { idx: u64 }
+    ToggleFilterEnabled { idx: u64 }
+    SelectFilter { idx: u64 }
+    StepFilterAmount { delta: i64 }
+    // Audio Mixer & Advanced Audio Properties
+    SetBusVolume { id: str, pct: u64 }
+    ToggleBusMute { id: str }
+    ToggleBusMonitor { id: str }
+    CycleBusMonitorMode { id: str }
+    ToggleBusMono { id: str }
+    StepBusSync { id: str, delta_ms: i64 }
+    ToggleBusTrack { id: str, track: u8 }
+    OpenAdvancedAudio
+    // Transitions & T-Bar
+    SetTransitionKind { kind: bloodcast_core.TransitionKind }
+    StepTransitionMs { delta: i64 }
+    TriggerTransition
+    QuickTransition { kind: bloodcast_core.TransitionKind }
+    SetTbar { pct: u64 }
+    ToggleFadeToBlack
+    // Broadcast Controls
+    ToggleStreaming
+    ToggleRecording
+    ToggleRecordingPause
+    ToggleReplayBuffer
+    SaveReplay
+    ToggleVirtualCam
+    ToggleStudioMode
+    ToggleMultiview
+    // View & Docks
+    ToggleSourceToolbar
+    ToggleStatusBar
+    TogglePreviewLock
+    ToggleSnapping
+    ToggleAlwaysOnTop
+    ToggleDocksLock
+    ToggleDockVisible { dock_id: u8 }
+    ResetDocks
+    // Profiles & Scene Collections
+    NewProfile
+    SwitchProfile { idx: u64 }
+    RemoveProfile
+    NewCollection
+    SwitchCollection { idx: u64 }
+    RemoveCollection
+    ImportBundledPresets
+    // Rename & Tool Modals
+    OpenRename { target: RenameTarget }
+    SetDraftRename { text: str }
+    ConfirmRename
+    OpenStats
+    OpenOutputTimer
+    StepOutputTimer { is_stream: bool, delta_mins: i64 }
+    OpenAutoConfig
+    ApplyAutoConfig { prefer_streaming: bool }
+    OpenExportJson
+    OpenAbout
+    // OBS Settings (7 Tabs)
+    OpenSettings
+    SetSettingsTab { tab: SettingsTab }
+    SetBackend { backend: bloodcast_gpu.GpuBackend }
+    SetResolution { preset: ResolutionPreset }
+    SetOutputResolution { preset: ResolutionPreset }
+    SetFps { fps: u64 }
+    SetBitrate { kbps: u64 }
+    SetAudioBitrate { kbps: u64 }
+    SetAudioSampleRate { hz: u64 }
+    SetAudioChannels { ch: str }
+    SetStreamService { service: str }
+    SetStreamServer { server: str }
+    SetStreamKey { key: str }
+    SetEncoderName { name: str }
+    SetRecordingPath { path: str }
+    SetRecordingFormat { fmt: str }
+    SetDownscaleFilter { name: str }
+    SetColorSpace { space: str }
+    SetColorRange { range: str }
+    ToggleReplayBufferSetting
+    StepReplayBufferSecs { delta: i64 }
+    CloseModal
+    ResetWorkspace
+    RefreshCaptureCatalog
+    SelectCaptureTarget { path: str, label: str, width: u64, height: u64 }
+    ToggleLiveCapture
+    TriggerCaptureFrame
+    CaptureTick
+    Tick
+    Noop
+    Quit
+}
+
+priv fn vec_contains_str(xs: Vec<str>, needle: str) -> bool {
+    for item in xs {
+        if item == needle { return true }
+    }
+    false
+}
+
+priv fn push_undo_snapshot(mut s: StudioState) {
+    if s.undo_stack.len() >= 32 {
+        let trimmed: Vec<Vec<bloodcast_core.BroadcastScene>> = []
+        for i in 1..s.undo_stack.len() {
+            if s.undo_stack.get_cloned(i) is .Some(snap) {
+                trimmed.push(move snap)
+            }
+        }
+        s.undo_stack = move trimmed
+    }
+    s.undo_stack.push(s.scenes.clone())
+    s.redo_stack = []
+}
+
+priv fn sync_selected_scene_ids(mut s: StudioState) {
+    let valid: Vec<str> = []
+    for id in s.selected_scene_ids {
+        let exists = false
+        for sc in s.scenes {
+            if sc.id == id { exists = true }
+        }
+        if exists && !vec_contains_str(valid, id) {
+            valid.push(id.clone())
+        }
+    }
+    if valid.len() == 0 {
+        if s.active_scene() is .Some(sc) {
+            valid.push(sc.id)
+        }
+    }
+    s.selected_scene_ids = move valid
+    if s.scenes.len() > 0 && s.scene_anchor_idx >= s.scenes.len() {
+        s.scene_anchor_idx = s.active_scene_idx()
+    }
+}
+
+priv fn sync_selected_source(mut s: StudioState) {
+    let .Some(sc) = s.active_scene() else {
+        s.selected_source_id = ""
+        s.selected_source_ids = []
+        s.source_anchor_id = ""
+        return
+    }
+    let valid: Vec<str> = []
+    for id in s.selected_source_ids {
+        let exists = false
+        for src in sc.sources {
+            if src.id == id { exists = true }
+        }
+        if exists && !vec_contains_str(valid, id) {
+            valid.push(id.clone())
+        }
+    }
+    let primary_ok = false
+    for src in sc.sources {
+        if src.id == s.selected_source_id { primary_ok = true }
+    }
+    if !primary_ok {
+        if valid.len() > 0 {
+            s.selected_source_id = valid[0].clone()
+        } else {
+            s.selected_source_id = ""
+        }
+    } else if !s.selected_source_id.is_empty() && !vec_contains_str(valid, s.selected_source_id) {
+        valid.push(s.selected_source_id.clone())
+    }
+    s.selected_source_ids = move valid
+    if s.source_anchor_id.is_empty() || !vec_contains_str(s.selected_source_ids, s.source_anchor_id) {
+        s.source_anchor_id = s.selected_source_id.clone()
+    }
+}
+
+priv fn replace_active_scene(mut s: StudioState, move scene: bloodcast_core.BroadcastScene) {
+    let idx = s.active_scene_idx()
+    if idx < s.scenes.len() {
+        let _ = try {
+            let _ = s.scenes.replace(idx, move scene)?
+            true
+        } catch {
+            NotFound { .. } => false
+        }
+    }
+}
+
+priv fn clamp_indices(mut s: StudioState) {
+    let n = s.scenes.len()
+    if n == 0 {
+        s.program_idx = 0
+        s.preview_idx = 0
+    } else {
+        if s.program_idx >= n { s.program_idx = n - 1 }
+        if s.preview_idx >= n { s.preview_idx = n - 1 }
+    }
+    sync_selected_scene_ids(mut s)
+    sync_selected_source(mut s)
+}
+
+priv fn select_single_scene(mut s: StudioState, idx: u64) {
+    if idx < s.scenes.len() {
+        s.focused_dock = .Scenes
+        if s.studio_mode {
+            s.preview_idx = idx
+        } else {
+            s.program_idx = idx
+        }
+        s.scene_anchor_idx = idx
+        if s.scenes.get_cloned(idx) is .Some(sc) {
+            s.transition_kind = sc.transition
+            s.transition_ms = sc.transition_ms
+            s.selected_scene_ids = [sc.id]
+        }
+        s.selected_source_ids = []
+        s.selected_source_id = ""
+        s.source_anchor_id = ""
+        sync_selected_source(mut s)
+    }
+}
+
+priv fn delete_selected_scenes(mut s: StudioState) {
+    if s.scenes.len() <= 1 {
+        s.status_notice = "Cannot remove the only scene"
+        return
+    }
+    push_undo_snapshot(mut s)
+    let targets = s.selected_scene_ids.clone()
+    if targets.len() == 0 {
+        if s.active_scene() is .Some(sc) {
+            targets.push(sc.id)
+        }
+    }
+    let next: Vec<bloodcast_core.BroadcastScene> = []
+    let removed: u64 = 0
+    for i in 0..s.scenes.len() {
+        if s.scenes.get_cloned(i) is .Some(item) {
+            if vec_contains_str(targets, item.id) {
+                removed += 1
+            } else {
+                next.push(move item)
+            }
+        }
+    }
+    if next.len() == 0 {
+        if s.scenes.get_cloned(0) is .Some(first) {
+            next.push(move first)
+            if removed > 0 { removed -= 1 }
+        }
+    }
+    if removed > 0 {
+        s.scenes = move next
+        s.selected_scene_ids = []
+        clamp_indices(mut s)
+        s.status_notice = if removed == 1 { "Removed scene" } else { "Removed ${removed} scenes" }
+    }
+}
+
+priv fn delete_selected_sources(mut s: StudioState) {
+    let .Some(sc) = s.active_scene() else { return }
+    let targets = s.selected_source_ids.clone()
+    if targets.len() == 0 && !s.selected_source_id.is_empty() {
+        targets.push(s.selected_source_id.clone())
+    }
+    if targets.len() == 0 { return }
+    push_undo_snapshot(mut s)
+    let removed: u64 = 0
+    for tid in targets {
+        if bloodcast_core.remove_source(mut sc, tid) {
+            removed += 1
+        }
+    }
+    if removed > 0 {
+        replace_active_scene(mut s, move sc)
+        // Remove any custom AudioBus entries tied to deleted audio sources
+        let kept_buses: Vec<bloodcast_core.AudioBus> = []
+        for bus in s.audio_buses {
+            if !vec_contains_str(targets, bus.id) {
+                kept_buses.push(bus.clone())
+            }
+        }
+        s.audio_buses = move kept_buses
+        s.selected_source_ids = []
+        s.selected_source_id = ""
+        s.source_anchor_id = ""
+        sync_selected_source(mut s)
+        s.status_notice = if removed == 1 { "Removed source" } else { "Removed ${removed} sources" }
+    }
+}
+
+priv fn load_props_draft(mut s: StudioState, move src: bloodcast_core.SceneSource) {
+    s.draft_source_name = src.name
+    s.draft_source_kind = src.kind
+    s.draft_headline = src.headline
+    s.draft_subline = src.subline
+    s.draft_opacity = src.transform.opacity_pct
+    s.draft_color_hex = src.color_hex
+    s.draft_media_path = src.media_path
+    s.draft_font_size = src.font_size_pt
+    s.draft_target_scene_id = src.target_scene_id
+    s.draft_capture_cursor = src.capture_cursor
+    s.draft_loop_media = src.loop_media
+}
+
+priv fn snap_coord(val: i64, target: i64, threshold: i64) -> i64 {
+    let diff = val - target
+    if diff >= -threshold && diff <= threshold { target } else { val }
+}
+
+priv fn i64_abs(v: i64) -> i64 {
+    if v < 0 { -v } else { v }
+}
+
+priv fn detect_drag_handle(tf: bloodcast_core.Transform, cx: i64, cy: i64) -> CanvasDragMode {
+    let tol: i64 = 38
+    let x0 = tf.x
+    let y0 = tf.y
+    let x1 = x0 + tf.width.to_i64()
+    let y1 = y0 + tf.height.to_i64()
+    if i64_abs(cx - x0) <= tol && i64_abs(cy - y0) <= tol { return .ResizeNW }
+    if i64_abs(cx - x1) <= tol && i64_abs(cy - y0) <= tol { return .ResizeNE }
+    if i64_abs(cx - x0) <= tol && i64_abs(cy - y1) <= tol { return .ResizeSW }
+    if i64_abs(cx - x1) <= tol && i64_abs(cy - y1) <= tol { return .ResizeSE }
+    .Move
+}
+
+priv fn apply_selected_transform(mut s: StudioState, tf: bloodcast_core.Transform) {
+    if s.selected_source_id.is_empty() { return }
+    if s.active_scene() is .Some(sc) {
+        if bloodcast_core.update_source_transform(mut sc, s.selected_source_id, tf) {
+            replace_active_scene(mut s, move sc)
+        }
+    }
+}
+
+/// Core MVU reducer for all OBS Studio features.
+pub fn update(mut s: StudioState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // Close open menus on any non-menu user action (never on background Tick!)
+    let keep_menus = match msg {
+        .ToggleTopMenu { .. } => true
+        .OpenContextMenu { .. } => true
+        .CloseMenus => true
+        .Tick => true
+        .CaptureTick => true
+        .Noop => true
+        _ => false
+    }
+    if !keep_menus {
+        s.open_menu = .None
+        s.context_menu = .None
+    }
+
+    match move msg {
+        .ToggleTopMenu { menu } => {
+            s.context_menu = .None
+            s.open_menu = if s.open_menu == menu { .None } else { menu }
+        }
+        .CloseMenus => {
+            s.open_menu = .None
+            s.context_menu = .None
+        }
+        .OpenContextMenu { menu, x, y } => {
+            s.open_menu = .None
+            s.context_menu = move menu
+            s.ctx_x = x
+            s.ctx_y = y
+        }
+        .ToggleFullscreen => {
+            cmds.fullscreen()
+        }
+        .SelectScene { idx } => {
+            select_single_scene(mut s, idx)
+        }
+        .ClickScene { idx, toggle, range } => {
+            if idx < s.scenes.len() {
+                s.focused_dock = .Scenes
+                if range {
+                    let lo = if s.scene_anchor_idx < idx { s.scene_anchor_idx } else { idx }
+                    let hi = if s.scene_anchor_idx > idx { s.scene_anchor_idx } else { idx }
+                    let sel: Vec<str> = []
+                    for i in lo..=hi {
+                        if s.scenes.get_view(i) is .Some(sc) {
+                            sel.push(sc.id.clone())
+                        }
+                    }
+                    s.selected_scene_ids = move sel
+                    if s.studio_mode { s.preview_idx = idx } else { s.program_idx = idx }
+                    sync_selected_source(mut s)
+                } else if toggle {
+                    if s.scenes.get_view(idx) is .Some(sc) {
+                        let cid = sc.id.clone()
+                        if vec_contains_str(s.selected_scene_ids, cid) {
+                            if s.selected_scene_ids.len() > 1 {
+                                let next: Vec<str> = []
+                                for existing in s.selected_scene_ids {
+                                    if existing != cid { next.push(existing.clone()) }
+                                }
+                                s.selected_scene_ids = move next
+                            }
+                        } else {
+                            s.selected_scene_ids.push(cid)
+                        }
+                        s.scene_anchor_idx = idx
+                    }
+                } else {
+                    select_single_scene(mut s, idx)
+                }
+            }
+        }
+        .AddScene => {
+            push_undo_snapshot(mut s)
+            let n = s.next_custom_id
+            s.next_custom_id += 1
+            let sc = bloodcast_core.BroadcastScene {
+                id: "scene-${n}"
+                name: "Scene ${n}"
+                category: "OBS"
+                upstream_repo: "obsproject/obs-studio"
+                upstream_license: "GPL-2.0"
+                transition: s.transition_kind
+                transition_ms: s.transition_ms
+                sources: []
+            }
+            let new_idx = s.scenes.len()
+            s.scenes.push(move sc)
+            select_single_scene(mut s, new_idx)
+            s.status_notice = "Added Scene ${n}"
+        }
+        .DuplicateScene => {
+            if s.active_scene() is .Some(orig) {
+                push_undo_snapshot(mut s)
+                let n = s.next_custom_id
+                s.next_custom_id += 1
+                // Regenerate source IDs so duplicated scenes never alias capture textures
+                let dup_sources: Vec<bloodcast_core.SceneSource> = []
+                for src in orig.sources {
+                    let sn = s.next_custom_id
+                    s.next_custom_id += 1
+                    dup_sources.push(bloodcast_core.SceneSource {
+                        id: "src-${sn}"
+                        ..src.clone()
+                    })
+                }
+                let dup = bloodcast_core.BroadcastScene {
+                    id: "${orig.id}-copy-${n}"
+                    name: "${orig.name} (Copy)"
+                    sources: move dup_sources
+                    ..orig
+                }
+                let new_idx = s.scenes.len()
+                s.scenes.push(move dup)
+                select_single_scene(mut s, new_idx)
+                s.status_notice = "Duplicated scene"
+            }
+        }
+        .RemoveScene => {
+            delete_selected_scenes(mut s)
+        }
+        .MoveScene { up } => {
+            let idx = s.active_scene_idx()
+            let count = s.scenes.len()
+            if count >= 2 {
+                let swap_idx: u64 = if up {
+                    if idx == 0 { count } else { idx - 1 }
+                } else {
+                    if idx + 1 >= count { count } else { idx + 1 }
+                }
+                if swap_idx < count {
+                    push_undo_snapshot(mut s)
+                    let a_opt = s.scenes.get_cloned(idx)
+                    let b_opt = s.scenes.get_cloned(swap_idx)
+                    if a_opt is .Some(a) && b_opt is .Some(b) {
+                        let _ = try {
+                            let _ = s.scenes.replace(swap_idx, move a)?
+                            let _ = s.scenes.replace(idx, move b)?
+                            true
+                        } catch {
+                            NotFound { .. } => false
+                        }
+                        if s.studio_mode {
+                            s.preview_idx = swap_idx
+                            if s.program_idx == swap_idx { s.program_idx = idx }
+                        } else {
+                            s.program_idx = swap_idx
+                            if s.preview_idx == swap_idx { s.preview_idx = idx }
+                        }
+                    }
+                }
+            }
+        }
+        .SelectSource { id } => {
+            s.focused_dock = .Sources
+            s.selected_source_id = id.clone()
+            s.selected_source_ids = [id.clone()]
+            s.source_anchor_id = id
+        }
+        .ClickSource { id, toggle, range } => {
+            s.focused_dock = .Sources
+            if range {
+                if s.active_scene() is .Some(sc) {
+                    let n = sc.sources.len()
+                    let anchor_i: u64 = n
+                    let click_i: u64 = n
+                    for i in 0..n {
+                        if sc.sources.get_view(i) is .Some(src) {
+                            if src.id == s.source_anchor_id { anchor_i = i }
+                            if src.id == id { click_i = i }
+                        }
+                    }
+                    if click_i < n {
+                        let start_i = if anchor_i < n { anchor_i } else { click_i }
+                        let lo = if start_i < click_i { start_i } else { click_i }
+                        let hi = if start_i > click_i { start_i } else { click_i }
+                        let sel: Vec<str> = []
+                        for i in lo..=hi {
+                            if sc.sources.get_view(i) is .Some(src) {
+                                sel.push(src.id.clone())
+                            }
+                        }
+                        s.selected_source_ids = move sel
+                        s.selected_source_id = id
+                    }
+                }
+            } else if toggle {
+                if vec_contains_str(s.selected_source_ids, id) {
+                    if s.selected_source_ids.len() > 1 {
+                        let next: Vec<str> = []
+                        for existing in s.selected_source_ids {
+                            if existing != id { next.push(existing.clone()) }
+                        }
+                        s.selected_source_ids = move next
+                        if s.selected_source_id == id && s.selected_source_ids.len() > 0 {
+                            s.selected_source_id = s.selected_source_ids[0].clone()
+                        }
+                    }
+                } else {
+                    s.selected_source_ids.push(id.clone())
+                    s.selected_source_id = id.clone()
+                }
+                s.source_anchor_id = id
+            } else {
+                s.selected_source_id = id.clone()
+                s.selected_source_ids = [id.clone()]
+                s.source_anchor_id = id
+            }
+        }
+        .OpenSourcePropsFor { id } => {
+            s.focused_dock = .Sources
+            s.selected_source_id = id.clone()
+            s.selected_source_ids = [id.clone()]
+            s.source_anchor_id = id
+            if s.selected_source() is .Some(src) {
+                load_props_draft(mut s, move src)
+                s.active_modal = .SourceProps
+            }
+        }
+        .ToggleSourceVis { id } => {
+            if s.active_scene() is .Some(sc) {
+                push_undo_snapshot(mut s)
+                let _ = bloodcast_core.toggle_source_visibility(mut sc, id)
+                replace_active_scene(mut s, move sc)
+            }
+        }
+        .ToggleSourceLock { id } => {
+            if s.active_scene() is .Some(sc) {
+                push_undo_snapshot(mut s)
+                let _ = bloodcast_core.toggle_source_lock(mut sc, id)
+                replace_active_scene(mut s, move sc)
+            }
+        }
+        .MoveSource { up } => {
+            if !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    push_undo_snapshot(mut s)
+                    let _ = bloodcast_core.reorder_source(mut sc, s.selected_source_id, up)
+                    replace_active_scene(mut s, move sc)
+                }
+            }
+        }
+        .MoveSourceEdge { to_top } => {
+            if !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    push_undo_snapshot(mut s)
+                    let _ = bloodcast_core.move_source_to_extreme(mut sc, s.selected_source_id, to_top)
+                    replace_active_scene(mut s, move sc)
+                }
+            }
+        }
+        .DeleteSelectedSource => {
+            delete_selected_sources(mut s)
+        }
+        .SelectAllFocused => {
+            match s.focused_dock {
+                .Scenes => {
+                    let all: Vec<str> = []
+                    for sc in s.scenes { all.push(sc.id.clone()) }
+                    s.selected_scene_ids = move all
+                }
+                .Sources => {
+                    if s.active_scene() is .Some(sc) {
+                        let all: Vec<str> = []
+                        for src in sc.sources { all.push(src.id.clone()) }
+                        s.selected_source_ids = move all
+                    }
+                }
+            }
+        }
+        .DeleteFocusedSelection => {
+            match s.focused_dock {
+                .Scenes => delete_selected_scenes(mut s)
+                .Sources => delete_selected_sources(mut s)
+            }
+        }
+        .CanvasClick { cx, cy, toggle } => {
+            if s.active_scene() is .Some(sc) {
+                match bloodcast_core.hit_test_source(sc, cx, cy) {
+                    .Some(hit_id) => {
+                        s.focused_dock = .Sources
+                        if toggle {
+                            if vec_contains_str(s.selected_source_ids, hit_id) {
+                                if s.selected_source_ids.len() > 1 {
+                                    let next: Vec<str> = []
+                                    for existing in s.selected_source_ids {
+                                        if existing != hit_id { next.push(existing.clone()) }
+                                    }
+                                    s.selected_source_ids = move next
+                                }
+                            } else {
+                                s.selected_source_ids.push(hit_id.clone())
+                                s.selected_source_id = hit_id.clone()
+                            }
+                        } else {
+                            s.selected_source_id = hit_id.clone()
+                            s.selected_source_ids = [hit_id.clone()]
+                            s.source_anchor_id = hit_id
+                        }
+                    }
+                    .None => {
+                        if !toggle {
+                            s.selected_source_id = ""
+                            s.selected_source_ids = []
+                        }
+                    }
+                }
+            }
+        }
+        .CanvasDragStart { cx, cy } => {
+            if s.preview_locked {
+                s.drag_mode = .None
+                return
+            }
+            if s.active_scene() is .Some(sc) {
+                // Prefer handle hit on currently selected unlocked source
+                let picked_id = ""
+                let picked_mode: CanvasDragMode = .None
+                let picked_tf = bloodcast_core.Transform.fullscreen(0)
+                if s.selected_source() is .Some(sel) {
+                    if sel.visible && !sel.locked && !sel.kind.is_audio_only() {
+                        let m = detect_drag_handle(sel.transform, cx, cy)
+                        if m != .Move {
+                            picked_id = sel.id
+                            picked_mode = m
+                            picked_tf = sel.transform
+                        }
+                    }
+                }
+                if picked_mode == .None {
+                    if bloodcast_core.hit_test_source(sc, cx, cy) is .Some(hit_id) {
+                        for src in sc.sources {
+                            if src.id == hit_id {
+                                s.focused_dock = .Sources
+                                s.selected_source_id = hit_id.clone()
+                                s.selected_source_ids = [hit_id.clone()]
+                                s.source_anchor_id = hit_id.clone()
+                                if !src.locked {
+                                    picked_id = src.id.clone()
+                                    picked_mode = detect_drag_handle(src.transform, cx, cy)
+                                    picked_tf = src.transform
+                                }
+                            }
+                        }
+                    } else {
+                        s.selected_source_id = ""
+                        s.selected_source_ids = []
+                    }
+                }
+                if picked_mode != .None {
+                    push_undo_snapshot(mut s)
+                    s.drag_mode = picked_mode
+                    s.drag_source_id = picked_id
+                    s.drag_origin_tf = picked_tf
+                } else {
+                    s.drag_mode = .None
+                    s.drag_source_id = ""
+                }
+            }
+        }
+        .CanvasDragMove { dcx, dcy } => {
+            if s.drag_mode == .None || s.drag_source_id.is_empty() { return }
+            let orig = s.drag_origin_tf
+            let next_tf = match s.drag_mode {
+                .Move => {
+                    let nx = orig.x + dcx
+                    let ny = orig.y + dcy
+                    if s.snapping_enabled {
+                        nx = snap_coord(nx, 0, 20)
+                        nx = snap_coord(nx, 1920i64 - orig.width.to_i64(), 20)
+                        nx = snap_coord(nx, (1920i64 - orig.width.to_i64()) / 2i64, 16)
+                        ny = snap_coord(ny, 0, 20)
+                        ny = snap_coord(ny, 1080i64 - orig.height.to_i64(), 20)
+                        ny = snap_coord(ny, (1080i64 - orig.height.to_i64()) / 2i64, 16)
+                    }
+                    bloodcast_core.Transform { x: nx, y: ny, ..orig }
+                }
+                .ResizeSE => {
+                    let nw = orig.width.to_i64() + dcx
+                    let nh = orig.height.to_i64() + dcy
+                    let cw: u64 = if nw < 64 { 64u64 } else { nw.to_u64() }
+                    let ch: u64 = if nh < 36 { 36u64 } else { nh.to_u64() }
+                    bloodcast_core.Transform { width: cw, height: ch, ..orig }
+                }
+                .ResizeNE => {
+                    let nw = orig.width.to_i64() + dcx
+                    let nh = orig.height.to_i64() - dcy
+                    let cw: u64 = if nw < 64 { 64u64 } else { nw.to_u64() }
+                    let ch: u64 = if nh < 36 { 36u64 } else { nh.to_u64() }
+                    let ny = orig.y + (orig.height.to_i64() - ch.to_i64())
+                    bloodcast_core.Transform { y: ny, width: cw, height: ch, ..orig }
+                }
+                .ResizeSW => {
+                    let nw = orig.width.to_i64() - dcx
+                    let nh = orig.height.to_i64() + dcy
+                    let cw: u64 = if nw < 64 { 64u64 } else { nw.to_u64() }
+                    let ch: u64 = if nh < 36 { 36u64 } else { nh.to_u64() }
+                    let nx = orig.x + (orig.width.to_i64() - cw.to_i64())
+                    bloodcast_core.Transform { x: nx, width: cw, height: ch, ..orig }
+                }
+                .ResizeNW => {
+                    let nw = orig.width.to_i64() - dcx
+                    let nh = orig.height.to_i64() - dcy
+                    let cw: u64 = if nw < 64 { 64u64 } else { nw.to_u64() }
+                    let ch: u64 = if nh < 36 { 36u64 } else { nh.to_u64() }
+                    let nx = orig.x + (orig.width.to_i64() - cw.to_i64())
+                    let ny = orig.y + (orig.height.to_i64() - ch.to_i64())
+                    bloodcast_core.Transform { x: nx, y: ny, width: cw, height: ch, ..orig }
+                }
+                .None => orig
+            }
+            if s.active_scene() is .Some(sc) {
+                if bloodcast_core.update_source_transform(mut sc, s.drag_source_id, next_tf) {
+                    replace_active_scene(mut s, move sc)
+                }
+            }
+        }
+        .CanvasDragEnd => {
+            s.drag_mode = .None
+            s.drag_source_id = ""
+        }
+        .Undo => {
+            if s.undo_stack.len() > 0 {
+                let prev = try { s.undo_stack.pop()? } catch { NotFound { .. } => return }
+                s.redo_stack.push(s.scenes.clone())
+                s.scenes = move prev
+                clamp_indices(mut s)
+                s.status_notice = "Undo"
+            }
+        }
+        .Redo => {
+            if s.redo_stack.len() > 0 {
+                let next = try { s.redo_stack.pop()? } catch { NotFound { .. } => return }
+                s.undo_stack.push(s.scenes.clone())
+                s.scenes = move next
+                clamp_indices(mut s)
+                s.status_notice = "Redo"
+            }
+        }
+        .CopySelectedSource => {
+            if s.selected_source() is .Some(src) {
+                s.clipboard_source = .Some(move src)
+                s.status_notice = "Copied source"
+            }
+        }
+        .PasteSource => {
+            if s.clipboard_source is .Some(orig) {
+                if s.active_scene() is .Some(sc) {
+                    push_undo_snapshot(mut s)
+                    let n = s.next_custom_id
+                    s.next_custom_id += 1
+                    let new_id = "src-${n}"
+                    let next_z = sc.sources.len()
+                    let pasted = bloodcast_core.SceneSource {
+                        id: new_id.clone()
+                        name: "${orig.name} (Copy)"
+                        transform: bloodcast_core.Transform {
+                            x: orig.transform.x + 24
+                            y: orig.transform.y + 24
+                            z_index: next_z
+                            ..orig.transform
+                        }
+                        ..orig.clone()
+                    }
+                    sc.sources.push(move pasted)
+                    replace_active_scene(mut s, move sc)
+                    s.selected_source_id = new_id.clone()
+                    s.selected_source_ids = [new_id.clone()]
+                    s.source_anchor_id = new_id
+                    s.status_notice = "Pasted source"
+                }
+            }
+        }
+        .CopyTransform => {
+            if s.selected_source() is .Some(src) {
+                s.clipboard_transform = .Some(src.transform)
+                s.status_notice = "Copied transform"
+            }
+        }
+        .PasteTransform => {
+            if s.clipboard_transform is .Some(tf) {
+                push_undo_snapshot(mut s)
+                apply_selected_transform(mut s, tf)
+                s.status_notice = "Pasted transform"
+            }
+        }
+        .CopyFilters => {
+            if s.selected_source() is .Some(src) {
+                s.clipboard_filters = src.filters
+                s.status_notice = "Copied ${s.clipboard_filters.len()} filter(s)"
+            }
+        }
+        .PasteFilters => {
+            if s.clipboard_filters.len() > 0 && !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    push_undo_snapshot(mut s)
+                    for i in 0..sc.sources.len() {
+                        if sc.sources.get_cloned(i) is .Some(item) && item.id == s.selected_source_id {
+                            let updated = bloodcast_core.SceneSource { filters: s.clipboard_filters.clone(), ..item }
+                            let _ = try {
+                                let _ = sc.sources.replace(i, move updated)?
+                                true
+                            } catch {
+                                NotFound { .. } => false
+                            }
+                        }
+                    }
+                    replace_active_scene(mut s, move sc)
+                    s.status_notice = "Pasted filters"
+                }
+            }
+        }
+        .FitToScreen => {
+            if s.selected_source() is .Some(src) {
+                push_undo_snapshot(mut s)
+                apply_selected_transform(mut s, bloodcast_core.fit_transform_to_canvas(src.transform))
+            }
+        }
+        .StretchToScreen => {
+            if s.selected_source() is .Some(src) {
+                push_undo_snapshot(mut s)
+                apply_selected_transform(mut s, bloodcast_core.stretch_transform_to_canvas(src.transform))
+            }
+        }
+        .CenterToScreen => {
+            if s.selected_source() is .Some(src) {
+                push_undo_snapshot(mut s)
+                apply_selected_transform(mut s, bloodcast_core.center_transform_on_canvas(src.transform))
+            }
+        }
+        .CenterHorizontally => {
+            if s.selected_source() is .Some(src) {
+                push_undo_snapshot(mut s)
+                let x = (1920i64 - src.transform.width.to_i64()) / 2i64
+                apply_selected_transform(mut s, bloodcast_core.Transform { x, ..src.transform })
+            }
+        }
+        .CenterVertically => {
+            if s.selected_source() is .Some(src) {
+                push_undo_snapshot(mut s)
+                let y = (1080i64 - src.transform.height.to_i64()) / 2i64
+                apply_selected_transform(mut s, bloodcast_core.Transform { y, ..src.transform })
+            }
+        }
+        .ResetTransform => {
+            if s.selected_source() is .Some(src) {
+                push_undo_snapshot(mut s)
+                let reset_tf = bloodcast_core.default_transform_for_kind(src.kind, src.transform.z_index)
+                apply_selected_transform(mut s, reset_tf)
+            }
+        }
+        .RotateTransform { delta_deg } => {
+            if s.selected_source() is .Some(src) {
+                push_undo_snapshot(mut s)
+                let next_rot = ((src.transform.rotation_deg.to_i64() + delta_deg + 360) % 360).to_i16()
+                apply_selected_transform(mut s, bloodcast_core.Transform { rotation_deg: next_rot, ..src.transform })
+            }
+        }
+        .FlipTransform { horizontal } => {
+            if s.selected_source() is .Some(src) {
+                push_undo_snapshot(mut s)
+                let tf = if horizontal {
+                    bloodcast_core.Transform { flip_h: !src.transform.flip_h, ..src.transform }
+                } else {
+                    bloodcast_core.Transform { flip_v: !src.transform.flip_v, ..src.transform }
+                }
+                apply_selected_transform(mut s, tf)
+            }
+        }
+        .OpenEditTransform => {
+            if s.selected_source() is .Some(_) {
+                s.active_modal = .EditTransform
+            }
+        }
+        .StepTransformPos { dx, dy } => {
+            if s.selected_source() is .Some(src) {
+                apply_selected_transform(mut s, bloodcast_core.Transform { x: src.transform.x + dx, y: src.transform.y + dy, ..src.transform })
+            }
+        }
+        .StepTransformSize { dw, dh } => {
+            if s.selected_source() is .Some(src) {
+                let nw = src.transform.width.to_i64() + dw
+                let nh = src.transform.height.to_i64() + dh
+                let cw: u64 = if nw < 32 { 32u64 } else if nw > 7680 { 7680u64 } else { nw.to_u64() }
+                let ch: u64 = if nh < 32 { 32u64 } else if nh > 4320 { 4320u64 } else { nh.to_u64() }
+                apply_selected_transform(mut s, bloodcast_core.Transform { width: cw, height: ch, ..src.transform })
+            }
+        }
+        .StepTransformCrop { edge, delta } => {
+            if s.selected_source() is .Some(src) {
+                let tf = src.transform
+                let next_tf = match edge {
+                    0u8 => {
+                        let v = tf.crop_left.to_i64() + delta
+                        let c: u16 = if v < 0 { 0u16 } else if v > 4000 { 4000u16 } else { v.to_u16() }
+                        bloodcast_core.Transform { crop_left: c, ..tf }
+                    }
+                    1u8 => {
+                        let v = tf.crop_right.to_i64() + delta
+                        let c: u16 = if v < 0 { 0u16 } else if v > 4000 { 4000u16 } else { v.to_u16() }
+                        bloodcast_core.Transform { crop_right: c, ..tf }
+                    }
+                    2u8 => {
+                        let v = tf.crop_top.to_i64() + delta
+                        let c: u16 = if v < 0 { 0u16 } else if v > 4000 { 4000u16 } else { v.to_u16() }
+                        bloodcast_core.Transform { crop_top: c, ..tf }
+                    }
+                    _ => {
+                        let v = tf.crop_bottom.to_i64() + delta
+                        let c: u16 = if v < 0 { 0u16 } else if v > 4000 { 4000u16 } else { v.to_u16() }
+                        bloodcast_core.Transform { crop_bottom: c, ..tf }
+                    }
+                }
+                apply_selected_transform(mut s, next_tf)
+            }
+        }
+        .OpenAddSource => {
+            s.draft_source_kind = .DisplayCapture
+            s.draft_source_name = source_kind_label(.DisplayCapture)
+            s.pending_discover = true
+            s.active_modal = .AddSource
+        }
+        .OpenAddSourceKind { kind } => {
+            s.draft_source_kind = kind
+            s.draft_source_name = source_kind_label(kind)
+            s.pending_discover = true
+            s.active_modal = .AddSource
+        }
+        .SetDraftSourceKind { kind } => {
+            s.draft_source_kind = kind
+            s.draft_source_name = source_kind_label(kind)
+        }
+        .SetDraftSourceName { text } => {
+            s.draft_source_name = text
+        }
+        .ConfirmAddSource => {
+            if s.active_scene() is .Some(sc) {
+                push_undo_snapshot(mut s)
+                let n = s.next_custom_id
+                s.next_custom_id += 1
+                let new_id = "src-${n}"
+                let name = if s.draft_source_name.trim().is_empty() {
+                    source_kind_label(s.draft_source_kind)
+                } else {
+                    s.draft_source_name.trim()
+                }
+                let default_head = if s.draft_source_kind == .TextFreeType { "Sample Text" } else { name }
+                let ok = bloodcast_core.add_source(
+                    mut sc,
+                    new_id,
+                    name,
+                    s.draft_source_kind,
+                    default_head,
+                    "",
+                )
+                if ok {
+                    // Auto-pick first real detected host display/window/audio/camera target when available
+                    let auto_path = match s.draft_source_kind {
+                        .DisplayCapture => if s.catalog.displays.get_cloned(0) is .Some(d) { d.id } else { "" }
+                        .WindowCapture => if s.catalog.windows.get_cloned(0) is .Some(w) { w.target_spec() } else { "" }
+                        .AudioOutputCapture => if s.catalog.audio_outputs.get_cloned(0) is .Some(a) { a.id } else { "" }
+                        .AudioInputCapture => if s.catalog.audio_inputs.get_cloned(0) is .Some(a) { a.id } else { "" }
+                        .VideoCaptureDevice => if s.catalog.video_devices.get_cloned(0) is .Some(c) { c.id } else { "" }
+                        _ => ""
+                    }
+                    // Reflect real display / window resolution in the initial OBS source transform
+                    if s.draft_source_kind == .DisplayCapture {
+                        let _ = bloodcast_core.update_source_transform(mut sc, new_id, bloodcast_core.Transform.fullscreen(sc.sources.len() - 1))
+                    } else if s.draft_source_kind == .WindowCapture {
+                        if s.catalog.windows.get_view(0) is .Some(w0) {
+                            let cw = if w0.width > 1920 { 1920u64 } else if w0.width < 64 { 64u64 } else { w0.width }
+                            let ch = if w0.height > 1080 { 1080u64 } else if w0.height < 64 { 64u64 } else { w0.height }
+                            let _ = bloodcast_core.update_source_transform(mut sc, new_id, bloodcast_core.Transform {
+                                x: 0
+                                y: 0
+                                width: cw
+                                height: ch
+                                opacity_pct: 100
+                                z_index: sc.sources.len() - 1
+                            })
+                        }
+                    }
+                    if !auto_path.is_empty() {
+                        let _ = bloodcast_core.update_source_props(
+                            mut sc,
+                            new_id,
+                            bloodcast_core.SourcePropsPatch {
+                                name: name.clone()
+                                headline: default_head.clone()
+                                subline: ""
+                                opacity_pct: 100
+                                color_hex: 0x284CB8u32
+                                media_path: auto_path
+                                font_size_pt: 48
+                                target_scene_id: ""
+                                capture_cursor: true
+                                loop_media: true
+                                update_extended: true
+                            },
+                        )
+                    }
+                    replace_active_scene(mut s, move sc)
+                    s.selected_source_id = new_id.clone()
+                    s.selected_source_ids = [new_id.clone()]
+                    s.source_anchor_id = new_id.clone()
+                    s.focused_dock = .Sources
+                    // If audio source, also add a mixer bus automatically (1:1 OBS behavior)
+                    if s.draft_source_kind.is_audio_only() {
+                        s.audio_buses.push(bloodcast_core.AudioBus {
+                            id: new_id
+                            label: name.clone()
+                            volume_pct: 100
+                            muted: false
+                            monitor_enabled: false
+                            target_lufs_tenths: -180
+                        })
+                    }
+                    if s.draft_source_kind == .DisplayCapture || s.draft_source_kind == .WindowCapture {
+                        s.pending_capture = true
+                    }
+                    s.pending_discover = true
+                    s.status_notice = "Added ${name}"
+                    // Authentic OBS: immediately open Properties for newly added capture/media/device sources
+                    let auto_props = match s.draft_source_kind {
+                        .DisplayCapture => true
+                        .WindowCapture => true
+                        .VideoCaptureDevice => true
+                        .AudioInputCapture => true
+                        .AudioOutputCapture => true
+                        .BrowserSource => true
+                        .ImageSource => true
+                        .MediaSource => true
+                        _ => false
+                    }
+                    if auto_props {
+                        if s.selected_source() is .Some(added_src) {
+                            load_props_draft(mut s, move added_src)
+                            s.active_modal = .SourceProps
+                            return
+                        }
+                    }
+                }
+            }
+            s.active_modal = .None
+        }
+        .OpenSourceProps => {
+            if s.selected_source() is .Some(src) {
+                load_props_draft(mut s, move src)
+                s.pending_discover = true
+                s.active_modal = .SourceProps
+            }
+        }
+        .SetDraftHeadline { text } => { s.draft_headline = text }
+        .SetDraftSubline { text } => { s.draft_subline = text }
+        .SetDraftOpacity { pct } => { s.draft_opacity = bloodcast_core.clamp_opacity(pct) }
+        .SetDraftColorHex { hex } => { s.draft_color_hex = hex }
+        .SetDraftMediaPath { text } => { s.draft_media_path = text }
+        .StepDraftFontSize { delta } => {
+            let v = s.draft_font_size.to_i64() + delta
+            s.draft_font_size = if v < 12 { 12u64 } else if v > 120 { 120u64 } else { v.to_u64() }
+        }
+        .SetDraftTargetScene { id } => { s.draft_target_scene_id = id }
+        .ToggleDraftCaptureCursor => { s.draft_capture_cursor = !s.draft_capture_cursor }
+        .ToggleDraftLoopMedia => { s.draft_loop_media = !s.draft_loop_media }
+        .SaveSourceProps => {
+            if !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    push_undo_snapshot(mut s)
+                    let _ = bloodcast_core.update_source_props(
+                        mut sc,
+                        s.selected_source_id,
+                        bloodcast_core.SourcePropsPatch {
+                            name: s.draft_source_name.clone()
+                            headline: s.draft_headline.clone()
+                            subline: s.draft_subline.clone()
+                            opacity_pct: s.draft_opacity
+                            color_hex: s.draft_color_hex
+                            media_path: s.draft_media_path.clone()
+                            font_size_pt: s.draft_font_size
+                            target_scene_id: s.draft_target_scene_id.clone()
+                            capture_cursor: s.draft_capture_cursor
+                            loop_media: s.draft_loop_media
+                            update_extended: true
+                        },
+                    )
+                    replace_active_scene(mut s, move sc)
+                    if s.draft_source_kind == .DisplayCapture || s.draft_source_kind == .WindowCapture {
+                        s.pending_capture = true
+                    }
+                    s.status_notice = "Updated properties"
+                }
+            }
+            s.active_modal = .None
+        }
+        .OpenSourceFilters => {
+            if s.selected_source() is .Some(_) {
+                s.selected_filter_idx = 0
+                s.active_modal = .SourceFilters
+            }
+        }
+        .AddFilter { kind } => {
+            if !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    push_undo_snapshot(mut s)
+                    let n = s.next_custom_id
+                    s.next_custom_id += 1
+                    for i in 0..sc.sources.len() {
+                        if sc.sources.get_cloned(i) is .Some(item) && item.id == s.selected_source_id {
+                            let flts = item.filters.clone()
+                            flts.push(bloodcast_core.SourceFilter {
+                                id: "flt-${n}"
+                                name: filter_kind_label(kind)
+                                kind
+                                enabled: true
+                            })
+                            s.selected_filter_idx = flts.len() - 1
+                            let updated = bloodcast_core.SceneSource { filters: move flts, ..item }
+                            let _ = try {
+                                let _ = sc.sources.replace(i, move updated)?
+                                true
+                            } catch {
+                                NotFound { .. } => false
+                            }
+                        }
+                    }
+                    replace_active_scene(mut s, move sc)
+                }
+            }
+        }
+        .RemoveFilter { idx } => {
+            if !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    push_undo_snapshot(mut s)
+                    for i in 0..sc.sources.len() {
+                        if sc.sources.get_cloned(i) is .Some(item) && item.id == s.selected_source_id {
+                            let next: Vec<bloodcast_core.SourceFilter> = []
+                            for fi in 0..item.filters.len() {
+                                if fi != idx {
+                                    if item.filters.get_cloned(fi) is .Some(f) { next.push(move f) }
+                                }
+                            }
+                            let updated = bloodcast_core.SceneSource { filters: move next, ..item }
+                            let _ = try {
+                                let _ = sc.sources.replace(i, move updated)?
+                                true
+                            } catch {
+                                NotFound { .. } => false
+                            }
+                        }
+                    }
+                    replace_active_scene(mut s, move sc)
+                    if s.selected_filter_idx > 0 { s.selected_filter_idx -= 1 }
+                }
+            }
+        }
+        .ToggleFilterEnabled { idx } => {
+            if !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    for i in 0..sc.sources.len() {
+                        if sc.sources.get_cloned(i) is .Some(item) && item.id == s.selected_source_id {
+                            let next = item.filters.clone()
+                            if next.get_cloned(idx) is .Some(f) {
+                                let nf = bloodcast_core.SourceFilter { enabled: !f.enabled, ..f }
+                                let _ = try {
+                                    let _ = next.replace(idx, move nf)?
+                                    true
+                                } catch {
+                                    NotFound { .. } => false
+                                }
+                            }
+                            let updated = bloodcast_core.SceneSource { filters: move next, ..item }
+                            let _ = try {
+                                let _ = sc.sources.replace(i, move updated)?
+                                true
+                            } catch {
+                                NotFound { .. } => false
+                            }
+                        }
+                    }
+                    replace_active_scene(mut s, move sc)
+                }
+            }
+        }
+        .SelectFilter { idx } => { s.selected_filter_idx = idx }
+        .StepFilterAmount { delta } => {
+            if !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    for i in 0..sc.sources.len() {
+                        if sc.sources.get_cloned(i) is .Some(item) && item.id == s.selected_source_id {
+                            let next = item.filters.clone()
+                            if next.get_cloned(s.selected_filter_idx) is .Some(f) {
+                                let v = f.amount_pct + delta
+                                let clamped = if v < -100 { -100i64 } else if v > 100 { 100i64 } else { v }
+                                let nf = bloodcast_core.SourceFilter { amount_pct: clamped, ..f }
+                                let _ = try {
+                                    let _ = next.replace(s.selected_filter_idx, move nf)?
+                                    true
+                                } catch {
+                                    NotFound { .. } => false
+                                }
+                            }
+                            let updated = bloodcast_core.SceneSource { filters: move next, ..item }
+                            let _ = try {
+                                let _ = sc.sources.replace(i, move updated)?
+                                true
+                            } catch {
+                                NotFound { .. } => false
+                            }
+                        }
+                    }
+                    replace_active_scene(mut s, move sc)
+                }
+            }
+        }
+        .SetBusVolume { id, pct } => { let _ = bloodcast_core.set_audio_bus_volume(mut s.audio_buses, id, pct) }
+        .ToggleBusMute { id } => { let _ = bloodcast_core.toggle_audio_bus_mute(mut s.audio_buses, id) }
+        .ToggleBusMonitor { id } => { let _ = bloodcast_core.toggle_audio_bus_monitor(mut s.audio_buses, id) }
+        .CycleBusMonitorMode { id } => { let _ = bloodcast_core.cycle_audio_bus_monitor_mode(mut s.audio_buses, id) }
+        .ToggleBusMono { id } => { let _ = bloodcast_core.toggle_audio_bus_mono(mut s.audio_buses, id) }
+        .StepBusSync { id, delta_ms } => { let _ = bloodcast_core.step_audio_bus_sync(mut s.audio_buses, id, delta_ms) }
+        .ToggleBusTrack { id, track } => { let _ = bloodcast_core.toggle_audio_bus_track(mut s.audio_buses, id, track) }
+        .OpenAdvancedAudio => { s.active_modal = .AdvancedAudio }
+        .SetTransitionKind { kind } => { s.transition_kind = kind }
+        .StepTransitionMs { delta } => {
+            let cur = s.transition_ms.to_i64() + delta
+            let clamped = if cur < 0 { 0i64 } else if cur > 5000 { 5000i64 } else { cur }
+            s.transition_ms = clamped.to_u64()
+        }
+        .TriggerTransition => {
+            if s.studio_mode {
+                let prev_prog = s.program_idx
+                s.program_idx = s.preview_idx
+                s.preview_idx = prev_prog
+                s.tbar_pct = 0
+                s.selected_scene_ids = []
+                sync_selected_scene_ids(mut s)
+                s.selected_source_ids = []
+                s.selected_source_id = ""
+                sync_selected_source(mut s)
+                if s.program_scene() is .Some(sc) {
+                    s.status_notice = "Program: ${sc.name}"
+                }
+            }
+        }
+        .QuickTransition { kind } => {
+            s.transition_kind = kind
+            if s.studio_mode {
+                let prev_prog = s.program_idx
+                s.program_idx = s.preview_idx
+                s.preview_idx = prev_prog
+                s.tbar_pct = 0
+                s.selected_scene_ids = []
+                sync_selected_scene_ids(mut s)
+                s.selected_source_ids = []
+                s.selected_source_id = ""
+                sync_selected_source(mut s)
+            }
+        }
+        .SetTbar { pct } => {
+            let clamped = bloodcast_core.clamp_opacity(pct)
+            if clamped >= 100 && s.studio_mode {
+                let prev_prog = s.program_idx
+                s.program_idx = s.preview_idx
+                s.preview_idx = prev_prog
+                s.tbar_pct = 0
+                s.selected_scene_ids = []
+                sync_selected_scene_ids(mut s)
+                s.selected_source_ids = []
+                s.selected_source_id = ""
+                sync_selected_source(mut s)
+            } else {
+                s.tbar_pct = clamped
+            }
+        }
+        .ToggleFadeToBlack => {
+            s.fade_to_black = !s.fade_to_black
+            s.status_notice = if s.fade_to_black { "Fade to Black active" } else { "Program output active" }
+        }
+        .ToggleStreaming => {
+            s.is_streaming = !s.is_streaming
+            if !s.is_streaming { s.stream_ticks = 0 }
+        }
+        .ToggleRecording => {
+            s.is_recording = !s.is_recording
+            s.recording_paused = false
+            if !s.is_recording { s.record_ticks = 0 }
+        }
+        .ToggleRecordingPause => {
+            if s.is_recording {
+                s.recording_paused = !s.recording_paused
+            }
+        }
+        .ToggleReplayBuffer => {
+            s.replay_buffer_active = !s.replay_buffer_active
+        }
+        .SaveReplay => {
+            if s.replay_buffer_active {
+                s.replays_saved += 1
+                s.status_notice = "Replay saved (${s.replay_buffer_secs}s)"
+            }
+        }
+        .ToggleVirtualCam => {
+            s.virtual_cam_active = !s.virtual_cam_active
+        }
+        .ToggleStudioMode => {
+            s.studio_mode = !s.studio_mode
+            s.tbar_pct = 0
+            if s.studio_mode && s.preview_idx == s.program_idx && s.scenes.len() > 1 {
+                s.preview_idx = (s.program_idx + 1) % s.scenes.len()
+            }
+            s.selected_scene_ids = []
+            sync_selected_scene_ids(mut s)
+            s.selected_source_ids = []
+            s.selected_source_id = ""
+            sync_selected_source(mut s)
+        }
+        .ToggleMultiview => { s.multiview_mode = !s.multiview_mode }
+        .ToggleSourceToolbar => { s.show_source_toolbar = !s.show_source_toolbar }
+        .ToggleStatusBar => { s.show_status_bar = !s.show_status_bar }
+        .TogglePreviewLock => { s.preview_locked = !s.preview_locked }
+        .ToggleSnapping => { s.snapping_enabled = !s.snapping_enabled }
+        .ToggleAlwaysOnTop => { s.always_on_top = !s.always_on_top }
+        .ToggleDocksLock => { s.docks_locked = !s.docks_locked }
+        .ToggleDockVisible { dock_id } => {
+            match dock_id {
+                0u8 => s.show_dock_scenes = !s.show_dock_scenes
+                1u8 => s.show_dock_sources = !s.show_dock_sources
+                2u8 => s.show_dock_mixer = !s.show_dock_mixer
+                3u8 => s.show_dock_transitions = !s.show_dock_transitions
+                4u8 => s.show_dock_controls = !s.show_dock_controls
+                _ => s.show_dock_stats = !s.show_dock_stats
+            }
+        }
+        .ResetDocks => {
+            s.show_dock_scenes = true
+            s.show_dock_sources = true
+            s.show_dock_mixer = true
+            s.show_dock_transitions = true
+            s.show_dock_controls = true
+            s.show_dock_stats = false
+            s.show_source_toolbar = true
+            s.show_status_bar = true
+            s.docks_locked = false
+        }
+        .NewProfile => {
+            let n = s.profiles.len() + 1
+            s.profiles.push("Profile ${n}")
+            s.active_profile_idx = s.profiles.len() - 1
+        }
+        .SwitchProfile { idx } => {
+            if idx < s.profiles.len() { s.active_profile_idx = idx }
+        }
+        .RemoveProfile => {
+            if s.profiles.len() > 1 {
+                let next: Vec<str> = []
+                for i in 0..s.profiles.len() {
+                    if i != s.active_profile_idx {
+                        if s.profiles.get_cloned(i) is .Some(p) { next.push(move p) }
+                    }
+                }
+                s.profiles = move next
+                if s.active_profile_idx >= s.profiles.len() { s.active_profile_idx = s.profiles.len() - 1 }
+            }
+        }
+        .NewCollection => {
+            let n = s.collections.len() + 1
+            s.collections.push("Collection ${n}")
+            s.active_collection_idx = s.collections.len() - 1
+            let fresh = StudioState.new(s.backend)
+            s.scenes = fresh.scenes
+            s.audio_buses = fresh.audio_buses
+            s.undo_stack = []
+            s.redo_stack = []
+            s.program_idx = 0
+            s.preview_idx = 0
+            s.selected_scene_ids = ["scene-1"]
+            s.selected_source_id = ""
+            s.selected_source_ids = []
+        }
+        .SwitchCollection { idx } => {
+            if idx < s.collections.len() { s.active_collection_idx = idx }
+        }
+        .RemoveCollection => {
+            if s.collections.len() > 1 {
+                let next: Vec<str> = []
+                for i in 0..s.collections.len() {
+                    if i != s.active_collection_idx {
+                        if s.collections.get_cloned(i) is .Some(c) { next.push(move c) }
+                    }
+                }
+                s.collections = move next
+                if s.active_collection_idx >= s.collections.len() { s.active_collection_idx = s.collections.len() - 1 }
+            }
+        }
+        .ImportBundledPresets => {
+            push_undo_snapshot(mut s)
+            let presets = bloodcast_scenes.bundled_scenes()
+            for sc in presets {
+                s.scenes.push(sc.clone())
+            }
+            clamp_indices(mut s)
+            s.status_notice = "Imported 5 bundled scenes"
+        }
+        .OpenRename { target } => {
+            let cur = match target {
+                .Scene => if s.active_scene() is .Some(sc) { sc.name } else { "" }
+                .Source => if s.selected_source() is .Some(src) { src.name } else { "" }
+                .Profile => s.profiles.get_cloned(s.active_profile_idx) ?? ""
+                .Collection => s.collections.get_cloned(s.active_collection_idx) ?? ""
+            }
+            if !cur.is_empty() {
+                s.draft_rename_text = cur
+                s.active_modal = .Rename { target }
+            }
+        }
+        .SetDraftRename { text } => { s.draft_rename_text = text }
+        .ConfirmRename => {
+            let clean = s.draft_rename_text.trim()
+            if !clean.is_empty() {
+                if s.active_modal is .Rename { target } {
+                    match target {
+                        .Scene => {
+                            if s.active_scene() is .Some(sc) {
+                                push_undo_snapshot(mut s)
+                                replace_active_scene(mut s, bloodcast_core.BroadcastScene { name: clean, ..sc })
+                            }
+                        }
+                        .Source => {
+                            if !s.selected_source_id.is_empty() {
+                                if s.active_scene() is .Some(sc) {
+                                    push_undo_snapshot(mut s)
+                                    for i in 0..sc.sources.len() {
+                                        if sc.sources.get_cloned(i) is .Some(src) && src.id == s.selected_source_id {
+                                            let _ = try {
+                                                let _ = sc.sources.replace(i, bloodcast_core.SceneSource { name: clean.clone(), ..src })?
+                                                true
+                                            } catch {
+                                                NotFound { .. } => false
+                                            }
+                                        }
+                                    }
+                                    replace_active_scene(mut s, move sc)
+                                }
+                            }
+                        }
+                        .Profile => {
+                            let _ = try {
+                                let _ = s.profiles.replace(s.active_profile_idx, clean)?
+                                true
+                            } catch {
+                                NotFound { .. } => false
+                            }
+                        }
+                        .Collection => {
+                            let _ = try {
+                                let _ = s.collections.replace(s.active_collection_idx, clean)?
+                                true
+                            } catch {
+                                NotFound { .. } => false
+                            }
+                        }
+                    }
+                }
+            }
+            s.active_modal = .None
+        }
+        .OpenStats => { s.active_modal = .Stats }
+        .OpenOutputTimer => { s.active_modal = .OutputTimer }
+        .StepOutputTimer { is_stream, delta_mins } => {
+            if is_stream {
+                let v = s.output_timer_stream_mins.to_i64() + delta_mins
+                s.output_timer_stream_mins = if v < 0 { 0u64 } else if v > 720 { 720u64 } else { v.to_u64() }
+            } else {
+                let v = s.output_timer_rec_mins.to_i64() + delta_mins
+                s.output_timer_rec_mins = if v < 0 { 0u64 } else if v > 720 { 720u64 } else { v.to_u64() }
+            }
+        }
+        .OpenAutoConfig => { s.active_modal = .AutoConfig }
+        .ApplyAutoConfig { prefer_streaming } => {
+            s.resolution = .P1080
+            s.output_resolution = .P1080
+            s.fps = 60
+            s.bitrate_kbps = if prefer_streaming { 6000 } else { 15000 }
+            s.recording_format = "mkv"
+            s.active_modal = .None
+            s.status_notice = if prefer_streaming { "Optimized for streaming (1080p60 6000 kbps)" } else { "Optimized for recording (1080p60 15000 kbps)" }
+        }
+        .OpenExportJson => { s.active_modal = .ExportJson }
+        .OpenAbout => { s.active_modal = .About }
+        .OpenSettings => { s.active_modal = .Settings }
+        .SetSettingsTab { tab } => { s.settings_tab = tab }
+        .SetBackend { backend } => {
+            s.backend = backend
+            s.encoder_name = match backend {
+                .LinuxVulkan => "VA-API HEVC (Hardware)"
+                .WindowsDx12 => "NVIDIA NVENC HEVC"
+                .MacosMetal => "Apple VT HEVC Hardware"
+            }
+        }
+        .SetResolution { preset } => { s.resolution = preset }
+        .SetOutputResolution { preset } => { s.output_resolution = preset }
+        .SetFps { fps } => { s.fps = if fps == 30 { 30 } else if fps == 120 { 120 } else { 60 } }
+        .SetBitrate { kbps } => { s.bitrate_kbps = if kbps < 1000 { 1000 } else if kbps > 50000 { 50000 } else { kbps } }
+        .SetAudioBitrate { kbps } => { s.audio_bitrate_kbps = kbps }
+        .SetAudioSampleRate { hz } => { s.audio_sample_rate = if hz == 44100 { 44100 } else { 48000 } }
+        .SetAudioChannels { ch } => { s.audio_channels = ch }
+        .SetStreamService { service } => { s.stream_service = service }
+        .SetStreamServer { server } => { s.stream_server = server }
+        .SetStreamKey { key } => { s.stream_key = key }
+        .SetEncoderName { name } => { s.encoder_name = name }
+        .SetRecordingPath { path } => { s.recording_path = path }
+        .SetRecordingFormat { fmt } => { s.recording_format = fmt }
+        .SetDownscaleFilter { name } => { s.downscale_filter = name }
+        .SetColorSpace { space } => { s.color_space = space }
+        .SetColorRange { range } => { s.color_range = range }
+        .ToggleReplayBufferSetting => {
+            s.replay_buffer_enabled = !s.replay_buffer_enabled
+            if !s.replay_buffer_enabled { s.replay_buffer_active = false }
+        }
+        .StepReplayBufferSecs { delta } => {
+            let v = s.replay_buffer_secs.to_i64() + delta
+            s.replay_buffer_secs = if v < 5 { 5u64 } else if v > 300 { 300u64 } else { v.to_u64() }
+        }
+        .CloseModal => { s.active_modal = .None }
+        .ResetWorkspace => {
+            let backend = s.backend
+            s = StudioState.new(backend)
+        }
+        .Tick => {
+            s.tick_count += 1
+            if s.is_streaming {
+                s.stream_ticks += 4
+                if s.output_timer_stream_mins > 0 && (s.stream_ticks / 4) >= s.output_timer_stream_mins * 60 {
+                    s.is_streaming = false
+                    s.stream_ticks = 0
+                    s.status_notice = "Output Timer stopped stream"
+                }
+            }
+            if s.is_recording && !s.recording_paused {
+                s.record_ticks += 4
+                if s.output_timer_rec_mins > 0 && (s.record_ticks / 4) >= s.output_timer_rec_mins * 60 {
+                    s.is_recording = false
+                    s.record_ticks = 0
+                    s.status_notice = "Output Timer stopped recording"
+                }
+            }
+            if s.countdown_secs > 0 {
+                s.countdown_secs -= 1
+            }
+        }
+        .RefreshCaptureCatalog => {
+            s.pending_discover = true
+            s.status_notice = "Refreshing displays, windows, and devices..."
+        }
+        .SelectCaptureTarget { path, label, width, height } => {
+            s.draft_media_path = path.clone()
+            if !s.selected_source_id.is_empty() {
+                if s.active_scene() is .Some(sc) {
+                    let _ = bloodcast_core.update_source_props(
+                        mut sc,
+                        s.selected_source_id,
+                        bloodcast_core.SourcePropsPatch {
+                            name: s.draft_source_name.clone()
+                            headline: s.draft_headline.clone()
+                            subline: s.draft_subline.clone()
+                            opacity_pct: s.draft_opacity
+                            color_hex: s.draft_color_hex
+                            media_path: path
+                            font_size_pt: s.draft_font_size
+                            target_scene_id: s.draft_target_scene_id.clone()
+                            capture_cursor: s.draft_capture_cursor
+                            loop_media: s.draft_loop_media
+                            update_extended: true
+                        },
+                    )
+                    if s.draft_source_kind == .DisplayCapture {
+                        if s.selected_source() is .Some(cur) {
+                            let _ = bloodcast_core.update_source_transform(
+                                mut sc,
+                                s.selected_source_id,
+                                bloodcast_core.Transform { x: 0, y: 0, width: 1920, height: 1080, opacity_pct: s.draft_opacity, ..cur.transform },
+                            )
+                        }
+                    } else if s.draft_source_kind == .WindowCapture && width > 0 && height > 0 {
+                        if s.selected_source() is .Some(cur) {
+                            let cw = if width > 1920 { 1920u64 } else if width < 64 { 64u64 } else { width }
+                            let ch = if height > 1080 { 1080u64 } else if height < 64 { 64u64 } else { height }
+                            let _ = bloodcast_core.update_source_transform(
+                                mut sc,
+                                s.selected_source_id,
+                                bloodcast_core.Transform { x: 0, y: 0, width: cw, height: ch, opacity_pct: s.draft_opacity, ..cur.transform },
+                            )
+                        }
+                    }
+                    replace_active_scene(mut s, move sc)
+                }
+                if s.draft_source_kind == .DisplayCapture || s.draft_source_kind == .WindowCapture {
+                    s.pending_capture = true
+                }
+            }
+            s.status_notice = "Selected ${label}"
+        }
+        .ToggleLiveCapture => {
+            s.live_capture_enabled = !s.live_capture_enabled
+            if s.live_capture_enabled {
+                s.pending_capture = true
+                s.status_notice = "Live preview enabled"
+            } else {
+                s.status_notice = "Live preview paused"
+            }
+        }
+        .TriggerCaptureFrame => {
+            s.pending_capture = true
+        }
+        .CaptureTick => {
+            if s.live_capture_enabled {
+                s.pending_capture = true
+            }
+        }
+        .Noop => {}
+        .Quit => { cmds.quit() }
+    }
+}

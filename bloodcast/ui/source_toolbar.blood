@@ -1,0 +1,81 @@
+/// OBS Studio horizontal Source Context Toolbar (between Canvas and Docks).
+/// Provides one-click access to Properties, Filters, Edit Transform, and quick source actions.
+namespace bloodcast_ui
+
+pub fn draw_source_toolbar(s: StudioState, mut v: ui.View<Msg>) {
+    if !s.show_source_toolbar { return }
+
+    let bar_st = v.style(ui.Style {
+        bg: .Some(col_bar_bg())
+        border: .Some(col_border_subtle())
+        border_w: 1.0
+        pad: ui.Insets.xy(10.0, 3.0)
+    })
+    v.row("source_toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .SpaceBetween, align: .Center, style: bar_st }) { mut v =>
+        if s.selected_source() is .Some(src) {
+            v.row("stb_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                svg_icon(mut v, "stb_ic", icon_for_source_kind(src.kind), 14.0, col_text_secondary())
+                v.text("stb_nm", src.name, v.style(style_heading(11.5, col_text())))
+                v.spacer("stb_sp", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
+
+                // Properties button with SVG Settings icon
+                v.stack("stb_props", ui.Box { w: .Fixed { pt: 88.0 }, h: .Fixed { pt: 22.0 } }) { mut v =>
+                    v.button_box("btn", "", .Fill, .Fill, v.style(style_icon_btn_box(false)), .OpenSourceProps)
+                    v.row("ov", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .SpaceAround, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                        v.decorative()
+                        svg_icon(mut v, "ic", .Settings, 12.0, col_text())
+                        v.text("t", "Properties", v.style(style_text(11.0, col_text())))
+                    }
+                }
+
+                // Filters button with SVG Sliders icon
+                let flt_lbl = if src.filters.len() > 0 { "Filters (${src.filters.len()})" } else { "Filters" }
+                let flt_w: f32 = if src.filters.len() > 0 { 86.0 } else { 68.0 }
+                v.stack("stb_flt", ui.Box { w: .Fixed { pt: flt_w }, h: .Fixed { pt: 22.0 } }) { mut v =>
+                    v.button_box("btn", "", .Fill, .Fill, v.style(style_icon_btn_box(src.filters.len() > 0)), .OpenSourceFilters)
+                    v.row("ov", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .SpaceAround, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                        v.decorative()
+                        svg_icon(mut v, "ic", .Sliders, 12.0, col_text())
+                        v.text("t", flt_lbl, v.style(style_text(11.0, col_text())))
+                    }
+                }
+
+                if !src.kind.is_audio_only() {
+                    v.button_box("stb_tr", "Transform", .Hug, .Fixed { pt: 22.0 }, v.style(style_tool_btn(false)), .OpenEditTransform)
+                    v.button_box("stb_fit", "Fit", .Hug, .Fixed { pt: 22.0 }, v.style(style_tool_btn(false)), .FitToScreen)
+                    v.button_box("stb_rst", "Reset", .Hug, .Fixed { pt: 22.0 }, v.style(style_tool_btn(false)), .ResetTransform)
+                }
+                if src.kind == .DisplayCapture || src.kind == .WindowCapture {
+                    v.button_box("stb_live", if s.live_capture_enabled { "Live: On" } else { "Live: Off" }, .Hug, .Fixed { pt: 22.0 }, v.style(style_tool_btn(s.live_capture_enabled)), .ToggleLiveCapture)
+                    v.button_box("stb_cap", "Refresh Frame", .Hug, .Fixed { pt: 22.0 }, v.style(style_tool_btn(false)), .TriggerCaptureFrame)
+                }
+            }
+
+            v.row("stb_right", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                if (src.kind == .DisplayCapture || src.kind == .WindowCapture) && !src.media_path.is_empty() {
+                    let tex_info = if s.capture_tex_for(src.id) is .Some(tex) {
+                        " · ${tex.img_w}x${tex.img_h}"
+                    } else {
+                        ""
+                    }
+                    let tgt = if src.kind == .WindowCapture { extract_window_geometry(src.media_path) } else { src.media_path }
+                    v.text("stb_tgt", "[${tgt}${tex_info}]", v.style(style_mono(10.0, col_accent())))
+                }
+                if !src.kind.is_audio_only() {
+                    v.text(
+                        "stb_geom",
+                        "${src.transform.x},${src.transform.y}  ${src.transform.width}x${src.transform.height}",
+                        v.style(style_mono(10.0, col_text_muted())),
+                    )
+                }
+            }
+        } else {
+            v.row("stb_empty", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("none", "No source selected", v.style(style_text(11.0, col_text_muted())))
+            }
+            v.row("stb_hint", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("h", "Click + in Sources to add Capture, Color, Text, Image, Browser, or Audio", v.style(style_text(10.5, col_text_muted())))
+            }
+        }
+    }
+}
