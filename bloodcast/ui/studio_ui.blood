@@ -1,0 +1,312 @@
+/// Open Bloodcast Software — Native 1-to-1 OBS Studio UI entry point.
+/// Combines Menu Bar, interactive 16:9 Canvas (click/drag/resize, Studio Mode T-Bar, Multiview),
+/// Source Toolbar, 6 toggleable SVG-icon Docks, Status Bar, OBS Hotkeys, and Desktop Runner.
+namespace bloodcast_ui
+
+/// Renders the complete OBS Studio interface for one frame.
+pub fn draw(s: StudioState, mut v: ui.View<Msg>) {
+    let root_st = v.style(ui.Style { bg: .Some(col_window_bg()) })
+    v.stack("studio_stack", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        v.col("studio_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Global OBS Studio keyboard shortcuts
+            v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleFullscreen)
+            v.key(.Char { ch: 44u32 }, ui.Mods { ctrl: true }, .OpenSettings)
+            v.key(.Char { ch: 109u32 }, ui.Mods { ctrl: true }, .ToggleStudioMode)
+            v.key(.Char { ch: 113u32 }, ui.Mods { ctrl: true }, .Quit)
+            if s.active_modal != .None {
+                v.key(.Escape, ui.Mods {}, .CloseModal)
+            } else if s.open_menu != .None || !(s.context_menu is .None) {
+                v.key(.Escape, ui.Mods {}, .CloseMenus)
+            } else {
+                v.key(.Delete, ui.Mods {}, .DeleteFocusedSelection)
+                v.key(.Backspace, ui.Mods {}, .DeleteFocusedSelection)
+                v.key(.Char { ch: 97u32 }, ui.Mods { ctrl: true }, .SelectAllFocused)
+                v.key(.Char { ch: 97u32 }, ui.Mods { cmd: true }, .SelectAllFocused)
+                v.key(.Char { ch: 122u32 }, ui.Mods { ctrl: true }, .Undo)
+                v.key(.Char { ch: 121u32 }, ui.Mods { ctrl: true }, .Redo)
+                v.key(.Char { ch: 99u32 }, ui.Mods { ctrl: true }, .CopySelectedSource)
+                v.key(.Char { ch: 118u32 }, ui.Mods { ctrl: true }, .PasteSource)
+                v.key(.Char { ch: 101u32 }, ui.Mods { ctrl: true }, .OpenEditTransform)
+                v.key(.Char { ch: 102u32 }, ui.Mods { ctrl: true }, .FitToScreen)
+                v.key(.Char { ch: 115u32 }, ui.Mods { ctrl: true }, .StretchToScreen)
+                v.key(.Char { ch: 100u32 }, ui.Mods { ctrl: true }, .CenterToScreen)
+                v.key(.Char { ch: 114u32 }, ui.Mods { ctrl: true }, .ResetTransform)
+                v.key(.Char { ch: 106u32 }, ui.Mods { ctrl: true }, .OpenExportJson)
+                if s.studio_mode {
+                    v.key(.Space, ui.Mods {}, .TriggerTransition)
+                }
+            }
+
+            draw_menu_bar(s, mut v)
+            draw_stage(s, mut v)
+            draw_source_toolbar(s, mut v)
+            draw_docks(s, mut v)
+            draw_status_bar(s, mut v)
+        }
+
+        // Overlays sit as stack siblings above studio_root so opening menus/modals never shifts layout
+        draw_menu_overlays(s, mut v)
+        if s.active_modal == .Settings {
+            draw_settings_modal(s, mut v)
+        } else if s.active_modal != .None {
+            draw_dialogs(s, mut v)
+        }
+    }
+}
+
+/// Applies one OBS studio message to `StudioState`.
+pub fn on(mut s: StudioState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    update(mut s, move msg, mut cmds)
+}
+
+priv fn studio_shell(s: StudioState, mut sh: ui.app.Shell<u8, Msg>) {
+    let prof = s.profiles.get_cloned(s.active_profile_idx) ?? "Untitled"
+    let coll = s.collections.get_cloned(s.active_collection_idx) ?? "Untitled"
+    let title = if s.is_streaming {
+        "Open Bloodcast Software - Profile: ${prof} - Scenes: ${coll} [LIVE]"
+    } else if s.is_recording {
+        "Open Bloodcast Software - Profile: ${prof} - Scenes: ${coll} [REC]"
+    } else {
+        "Open Bloodcast Software - Profile: ${prof} - Scenes: ${coll}"
+    }
+    let spec = ui.app.WindowSpec {
+        kind: ui.app.WindowKind.Standard { initial_size: ui.Size { w: 1440.0, h: 860.0 } }
+        theme: .Dark
+        motion: .Full
+        screen_share_private: false
+        capacity: 4096u64
+    }
+    sh.window_with(0u8, title, spec)
+    if s.is_streaming || (s.is_recording && !s.recording_paused) {
+        sh.every("studio_tick", std.time.Duration { ns: 1_000_000_000i64 }, .Tick)
+    }
+    if s.live_capture_enabled && s.has_active_capture_source() {
+        sh.every("capture_tick", std.time.Duration { ns: 33_000_000i64 }, .CaptureTick)
+    }
+}
+
+priv fn studio_draw(_win: u8, s: StudioState, mut v: ui.View<Msg>) {
+    draw(s, mut v)
+}
+
+priv fn enqueue_scene_captures(
+    sc: bloodcast_core.BroadcastScene,
+    req_ch: std.sync.Channel<CaptureReq>,
+    mut seen_ids: Vec<str>,
+    max_total: u64,
+) -> u64 {
+    let sent: u64 = 0
+    for src in sc.sources {
+        if seen_ids.len() >= max_total { break }
+        if src.visible && (src.kind == .DisplayCapture || src.kind == .WindowCapture) && !src.media_path.is_empty() {
+            let already = for sid in seen_ids {
+                if sid == src.id { break true }
+            } else {
+                false
+            }
+            if !already {
+                if req_ch.try_send(.Capture {
+                    source_id: src.id.clone()
+                    target: src.media_path.clone()
+                    is_window: src.kind == .WindowCapture
+                    capture_cursor: src.capture_cursor
+                }) is .Ok(_) {
+                    seen_ids.push(src.id.clone())
+                    sent += 1
+                }
+            }
+        }
+    }
+    sent
+}
+
+priv fn state_has_source_id(state: StudioState, source_id: str) -> bool {
+    for sc in state.scenes {
+        for src in sc.sources {
+            if src.id == source_id { return true }
+        }
+    }
+    false
+}
+
+priv fn prune_stale_capture_textures(
+    mut state: StudioState,
+    mut r: ui.app.Runner<u8, Msg>,
+) needs { ui.WindowHost } {
+    let kept: Vec<CaptureTex> = []
+    let dropped: Vec<ui.ImageId> = []
+    for tex in state.capture_textures {
+        if state_has_source_id(state, tex.source_id) {
+            kept.push(tex.clone())
+        } else if !tex.image_id.is_none() {
+            dropped.push(tex.image_id)
+        }
+    }
+    if dropped.len() > 0 {
+        let _ = r.with_window(0u8) { mut win =>
+            for img_id in dropped {
+                win.release_image(img_id)
+            }
+        }
+        state.capture_textures = move kept
+    }
+}
+
+priv fn upsert_capture_tex(
+    mut state: StudioState,
+    mut r: ui.app.Runner<u8, Msg>,
+    source_id: str,
+    target: str,
+    width: u64,
+    height: u64,
+    rgba: Vec<u8>,
+) needs { ui.WindowHost } {
+    if !state_has_source_id(state, source_id) { return }
+    let existing_idx: Option<u64> = .None
+    let existing_id = ui.ImageId.none()
+    for i in 0..state.capture_textures.len() {
+        if state.capture_textures.get_view(i) is .Some(tex) && tex.source_id == source_id {
+            existing_idx = .Some(i)
+            existing_id = tex.image_id
+            break
+        }
+    }
+    let uploaded = ui.ImageId.none()
+    let _ = r.with_window(0u8) { mut win =>
+        uploaded = if existing_id.is_none() {
+            win.upload_image(rgba, width, height)
+        } else {
+            win.replace_image(existing_id, rgba, width, height)
+        }
+    }
+    if uploaded.is_none() { return }
+    let entry = CaptureTex {
+        source_id: source_id.clone()
+        target: target.clone()
+        image_id: uploaded
+        img_w: width
+        img_h: height
+    }
+    if existing_idx is .Some(idx) {
+        let _ = try {
+            let _ = state.capture_textures.replace(idx, move entry)?
+            true
+        } catch {
+            NotFound { .. } => false
+        }
+    } else {
+        state.capture_textures.push(move entry)
+    }
+}
+
+/// Runs the native desktop OBS Studio window with an async background capture/discovery worker.
+pub fn run_studio(
+    backend: bloodcast_gpu.GpuBackend,
+    initial_studio_mode: bool,
+) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let r = ui.app.Runner.open<u8, Msg>()
+    defer r.close()
+    let state = StudioState.new(backend)
+    state.studio_mode = initial_studio_mode
+    state.sync_selection()
+
+    let req_ch: std.sync.Channel<CaptureReq> = std.sync.Channel.new(8)
+    let res_ch: std.sync.Channel<CaptureRes> = std.sync.Channel.new(8)
+    let in_flight = std.sync.Atomic.new(0u64)
+    let exit_code: u8 = 0u8
+
+    scope {
+        let worker = fork {
+            while true {
+                let req = try {
+                    req_ch.recv()?
+                } catch {
+                    std.sync.ChannelClosed { .. } => break
+                }
+                match move req {
+                    .Discover => {
+                        let cat = discover_host_catalog()
+                        let _ = res_ch.try_send(.Catalog { catalog: move cat })
+                    }
+                    .Capture { source_id, target, is_window, capture_cursor } => {
+                        if capture_live_frame(target, is_window, capture_cursor) is .Some((w, h, rgba)) {
+                            let _ = res_ch.try_send(.Frame {
+                                source_id
+                                target
+                                width: w
+                                height: h
+                                rgba: move rgba
+                            })
+                        }
+                        // Unconditionally decrement even if capture failed or res_ch was full
+                        let _ = in_flight.fetch_sub(1u64, .AcqRel)
+                    }
+                }
+            }
+        }
+
+        while r.next(mut state, studio_shell, studio_draw, on) {
+            if r.has_open_error(0u8) {
+                exit_code = 2u8
+                break
+            }
+
+            prune_stale_capture_textures(mut state, mut r)
+
+            // Drain completed worker responses first so fresh frames render immediately
+            let changed = false
+            while true {
+                match res_ch.try_recv() {
+                    .Ok(.Catalog { catalog }) => {
+                        state.catalog = move catalog
+                        changed = true
+                    }
+                    .Ok(.Frame { source_id, target, width, height, rgba }) => {
+                        upsert_capture_tex(mut state, mut r, source_id, target, width, height, rgba)
+                        changed = true
+                    }
+                    .Ok(.CaptureDone) => {}
+                    .Err(_) => break
+                }
+            }
+
+            if state.pending_discover {
+                state.pending_discover = false
+                let _ = req_ch.try_send(.Discover)
+            }
+
+            // Keep the capture worker continuously pipelined without building a stale queue
+            let want_capture = state.pending_capture || (state.live_capture_enabled && state.has_active_capture_source())
+            if want_capture && in_flight.load(.Acquire) == 0u64 {
+                state.pending_capture = false
+                let seen: Vec<str> = []
+                let sent: u64 = 0
+                if state.active_scene() is .Some(sc) {
+                    sent += enqueue_scene_captures(sc, req_ch, mut seen, 4u64)
+                }
+                if state.studio_mode {
+                    if state.program_scene() is .Some(psc) {
+                        sent += enqueue_scene_captures(psc, req_ch, mut seen, 4u64)
+                    }
+                }
+                if sent > 0 {
+                    let _ = in_flight.fetch_add(sent, .AcqRel)
+                }
+            } else if state.pending_capture {
+                state.pending_capture = false
+            }
+
+            if changed {
+                r.invalidate(0u8)
+                r.wake_now()
+            }
+        }
+        std.sync.Channel.close(req_ch)
+        std.tasks.Task.join_ok(move worker)
+    }
+
+    let _ = std.sync.Atomic.into_inner(move in_flight)
+    std.sync.Channel.release(move req_ch)
+    std.sync.Channel.release(move res_ch)
+    if exit_code != 0u8 || r.has_open_error(0u8) { 2u8 } else { 0u8 }
+}

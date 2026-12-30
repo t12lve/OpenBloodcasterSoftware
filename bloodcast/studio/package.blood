@@ -5,5 +5,8 @@ Package {
         Dep { name: "bloodcast_core" }
         Dep { name: "bloodcast_gpu" }
         Dep { name: "bloodcast_scenes" }
+        Dep { name: "bloodcast_ui" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
 }

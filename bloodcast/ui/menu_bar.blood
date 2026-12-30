@@ -1,0 +1,323 @@
+/// Authentic OBS Studio top menu bar (File, Edit, View, Docks, Profile, Scene Collection,
+/// Tools, Help) plus floating dropdown overlays and right-click context menus.
+namespace bloodcast_ui
+
+priv fn top_menu_trigger(s: StudioState, mut v: ui.View<Msg>, key: str, label: str, menu: TopMenu) {
+    v.button_box(key, label, .Hug, .Fixed { pt: 22.0 }, v.style(style_menu_trigger(s.open_menu == menu)), .ToggleTopMenu { menu })
+    // Authentic OBS menubar: once any menu is open, gliding across triggers switches immediately!
+    if s.open_menu != .None && s.open_menu != menu {
+        v.on_input_masked(ui.InputMask.of(.Move)) { move ev =>
+            match ev.kind {
+                .Move => .Send(.ToggleTopMenu { menu })
+                _ => .Pass
+            }
+        }
+    }
+}
+
+pub fn draw_menu_bar(s: StudioState, mut v: ui.View<Msg>) {
+    let bar_st = v.style(ui.Style {
+        bg: .Some(col_bar_bg())
+        border: .Some(col_border_subtle())
+        border_w: 1.0
+        pad: ui.Insets.xy(6.0, 2.0)
+    })
+    v.row("menubar", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, justify: .SpaceBetween, align: .Center, style: bar_st }) { mut v =>
+        v.row("menus", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+            top_menu_trigger(s, mut v, "m_file", "File", .File)
+            top_menu_trigger(s, mut v, "m_edit", "Edit", .Edit)
+            top_menu_trigger(s, mut v, "m_view", "View", .View)
+            top_menu_trigger(s, mut v, "m_docks", "Docks", .Docks)
+            top_menu_trigger(s, mut v, "m_prof", "Profile", .Profile)
+            top_menu_trigger(s, mut v, "m_coll", "Scene Collection", .SceneCollection)
+            top_menu_trigger(s, mut v, "m_tools", "Tools", .Tools)
+            top_menu_trigger(s, mut v, "m_help", "Help", .Help)
+        }
+
+        v.row("status_pills", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if s.is_streaming {
+                ui.kit.badge(mut v, "b_live", "LIVE", .Danger, .Dark)
+            }
+            if s.is_recording {
+                ui.kit.badge(mut v, "b_rec", if s.recording_paused { "PAUSED" } else { "REC" }, .Warn, .Dark)
+            }
+            if s.replay_buffer_active {
+                ui.kit.badge(mut v, "b_rpl", "REPLAY", .Accent, .Dark)
+            }
+            let prof_name = s.profiles.get_cloned(s.active_profile_idx) ?? "Untitled"
+            let coll_name = s.collections.get_cloned(s.active_collection_idx) ?? "Untitled"
+            v.text("meta", "${prof_name} / ${coll_name}", v.style(style_mono(10.0, col_text_muted())))
+        }
+    }
+}
+
+priv fn menu_row(mut v: ui.View<Msg>, key: str, label: str, shortcut: str, checked: bool, show_check: bool, destructive: bool, move msg: Msg) {
+    let btn_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(if destructive { col_live_soft() } else { col_row_selected() })
+        pressed_bg: .Some(if destructive { col_live() } else { col_row_selected_hover() })
+        radius: 3.0
+    })
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 25.0 } }) { mut v =>
+        v.button_box("item", "", .Fill, .Fill, btn_st, move msg)
+        v.row("ov", ui.Box {
+            w: .Fill
+            h: .Fill
+            justify: .SpaceBetween
+            align: .Center
+            pad: ui.Insets.xy(8.0, 0.0)
+        }) { mut v =>
+            v.decorative()
+            v.row("lhs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                if show_check {
+                    if checked {
+                        svg_icon(mut v, "chk", .Check, 12.0, col_accent())
+                    } else {
+                        v.spacer("chk_sp", .Fixed { pt: 12.0 }, .Fixed { pt: 12.0 })
+                    }
+                }
+                v.text("lbl", label, v.style(style_text(12.0, if destructive { col_live_hover() } else { col_text() })))
+            }
+            if !shortcut.is_empty() {
+                v.text("sc", shortcut, v.style(style_mono(10.0, col_text_muted())))
+            }
+        }
+    }
+}
+
+priv fn menu_sep(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(col_border_subtle()) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st }) { mut _v => }
+}
+
+priv fn menu_offset_x(menu: TopMenu) -> f32 {
+    match menu {
+        .File => 6.0
+        .Edit => 44.0
+        .View => 84.0
+        .Docks => 128.0
+        .Profile => 182.0
+        .SceneCollection => 238.0
+        .Tools => 352.0
+        .Help => 402.0
+        .None => 6.0
+    }
+}
+
+/// Renders the active top menu dropdown or right-click context menu as an overlay.
+pub fn draw_menu_overlays(s: StudioState, mut v: ui.View<Msg>) {
+    if s.open_menu != .None {
+        let off_x = menu_offset_x(s.open_menu)
+        // Start below the 28pt menubar so top menu triggers remain 1-click & hover-switchable!
+        v.col("menu_wrap", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 28.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true })
+            v.stack("menu_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
+                v.button_box("menu_dismiss", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), .CloseMenus)
+
+                v.col("menu_pos", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: off_x, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                    let panel_st = v.style(ui.Style {
+                        overlay: true
+                        blocks_input: true
+                        bg: .Some(col_menu_bg())
+                        border: .Some(col_border())
+                        border_w: 1.0
+                        radius: 4.0
+                        pad: ui.Insets.all(4.0)
+                        shadow_blur: 14.0
+                        shadow_dy: 4.0
+                        shadow_alpha: 0.45
+                    })
+                    v.col("menu_panel", ui.Box { w: .Fixed { pt: 248.0 }, h: .Hug, gap: 1.0, style: panel_st }) { mut v =>
+                        match s.open_menu {
+                            .File => {
+                                menu_row(mut v, "f_rec", "Show Recordings (${s.recording_path})", "", false, true, false, .OpenSettings)
+                                menu_sep(mut v, "s1")
+                                menu_row(mut v, "f_set", "Settings", "Ctrl+,", false, true, false, .OpenSettings)
+                                menu_row(mut v, "f_exp", "Export Scene Collection JSON", "Ctrl+J", false, true, false, .OpenExportJson)
+                                menu_sep(mut v, "s2")
+                                menu_row(mut v, "f_top", "Always on Top", "", s.always_on_top, true, false, .ToggleAlwaysOnTop)
+                                menu_sep(mut v, "s3")
+                                menu_row(mut v, "f_exit", "Exit", "Ctrl+Q", false, true, true, .Quit)
+                            }
+                            .Edit => {
+                                menu_row(mut v, "e_undo", "Undo", "Ctrl+Z", false, true, false, .Undo)
+                                menu_row(mut v, "e_redo", "Redo", "Ctrl+Y", false, true, false, .Redo)
+                                menu_sep(mut v, "s1")
+                                menu_row(mut v, "e_copy", "Copy Source", "Ctrl+C", false, true, false, .CopySelectedSource)
+                                menu_row(mut v, "e_paste", "Paste (Duplicate)", "Ctrl+V", false, true, false, .PasteSource)
+                                menu_row(mut v, "e_cflt", "Copy Filters", "", false, true, false, .CopyFilters)
+                                menu_row(mut v, "e_pflt", "Paste Filters", "", false, true, false, .PasteFilters)
+                                menu_sep(mut v, "s2")
+                                menu_row(mut v, "e_tr", "Edit Transform...", "Ctrl+E", false, true, false, .OpenEditTransform)
+                                menu_row(mut v, "e_fit", "Fit to screen", "Ctrl+F", false, true, false, .FitToScreen)
+                                menu_row(mut v, "e_str", "Stretch to screen", "Ctrl+S", false, true, false, .StretchToScreen)
+                                menu_row(mut v, "e_ctr", "Center to screen", "Ctrl+D", false, true, false, .CenterToScreen)
+                                menu_row(mut v, "e_rst", "Reset Transform", "Ctrl+R", false, true, false, .ResetTransform)
+                                menu_row(mut v, "e_flh", "Flip Horizontal", "", false, true, false, .FlipTransform { horizontal: true })
+                                menu_row(mut v, "e_rot", "Rotate 90 deg CW", "", false, true, false, .RotateTransform { delta_deg: 90 })
+                                menu_sep(mut v, "s3")
+                                menu_row(mut v, "e_lck", "Lock Preview", "", s.preview_locked, true, false, .TogglePreviewLock)
+                                menu_row(mut v, "e_snp", "Preview Snapping", "", s.snapping_enabled, true, false, .ToggleSnapping)
+                                menu_row(mut v, "e_aap", "Advanced Audio Properties", "", false, true, false, .OpenAdvancedAudio)
+                            }
+                            .View => {
+                                menu_row(mut v, "v_fs", "Fullscreen Interface", "F11", false, true, false, .ToggleFullscreen)
+                                menu_sep(mut v, "s1")
+                                menu_row(mut v, "v_stb", "Source Toolbar", "", s.show_source_toolbar, true, false, .ToggleSourceToolbar)
+                                menu_row(mut v, "v_statb", "Status Bar", "", s.show_status_bar, true, false, .ToggleStatusBar)
+                                menu_sep(mut v, "s2")
+                                menu_row(mut v, "v_sm", "Studio Mode", "Ctrl+M", s.studio_mode, true, false, .ToggleStudioMode)
+                                menu_row(mut v, "v_mv", "Multiview (Windowed)", "", s.multiview_mode, true, false, .ToggleMultiview)
+                                menu_row(mut v, "v_st", "Stats", "", false, true, false, .OpenStats)
+                            }
+                            .Docks => {
+                                menu_row(mut v, "d_lck", "Lock Docks", "", s.docks_locked, true, false, .ToggleDocksLock)
+                                menu_row(mut v, "d_rst", "Reset Docks", "", false, true, false, .ResetDocks)
+                                menu_sep(mut v, "s1")
+                                menu_row(mut v, "d_sc", "Scenes", "", s.show_dock_scenes, true, false, .ToggleDockVisible { dock_id: 0u8 })
+                                menu_row(mut v, "d_sr", "Sources", "", s.show_dock_sources, true, false, .ToggleDockVisible { dock_id: 1u8 })
+                                menu_row(mut v, "d_mx", "Audio Mixer", "", s.show_dock_mixer, true, false, .ToggleDockVisible { dock_id: 2u8 })
+                                menu_row(mut v, "d_tr", "Scene Transitions", "", s.show_dock_transitions, true, false, .ToggleDockVisible { dock_id: 3u8 })
+                                menu_row(mut v, "d_ct", "Controls", "", s.show_dock_controls, true, false, .ToggleDockVisible { dock_id: 4u8 })
+                                menu_row(mut v, "d_st", "Stats", "", s.show_dock_stats, true, false, .ToggleDockVisible { dock_id: 5u8 })
+                            }
+                            .Profile => {
+                                menu_row(mut v, "p_new", "New", "", false, true, false, .NewProfile)
+                                menu_row(mut v, "p_ren", "Rename", "", false, true, false, .OpenRename { target: .Profile })
+                                menu_row(mut v, "p_rem", "Remove", "", false, true, true, .RemoveProfile)
+                                menu_sep(mut v, "s1")
+                                for i in 0..s.profiles.len() {
+                                    if s.profiles.get_cloned(i) is .Some(pname) {
+                                        menu_row(mut v, "pf_${i}", pname, "", i == s.active_profile_idx, true, false, .SwitchProfile { idx: i })
+                                    }
+                                }
+                            }
+                            .SceneCollection => {
+                                menu_row(mut v, "c_new", "New", "", false, true, false, .NewCollection)
+                                menu_row(mut v, "c_ren", "Rename", "", false, true, false, .OpenRename { target: .Collection })
+                                menu_row(mut v, "c_rem", "Remove", "", false, true, true, .RemoveCollection)
+                                menu_sep(mut v, "s1")
+                                menu_row(mut v, "c_imp", "Import Bundled Presets (5)", "", false, true, false, .ImportBundledPresets)
+                                menu_row(mut v, "c_exp", "Export JSON...", "", false, true, false, .OpenExportJson)
+                                menu_sep(mut v, "s2")
+                                for i in 0..s.collections.len() {
+                                    if s.collections.get_cloned(i) is .Some(cname) {
+                                        menu_row(mut v, "cl_${i}", cname, "", i == s.active_collection_idx, true, false, .SwitchCollection { idx: i })
+                                    }
+                                }
+                            }
+                            .Tools => {
+                                menu_row(mut v, "t_wiz", "Auto-Configuration Wizard", "", false, false, false, .OpenAutoConfig)
+                                menu_row(mut v, "t_tmr", "Output Timer", "", false, false, false, .OpenOutputTimer)
+                                menu_row(mut v, "t_st", "Stats & GPU Pipeline", "", false, false, false, .OpenStats)
+                            }
+                            .Help => {
+                                menu_row(mut v, "h_abt", "About Open Bloodcast Software", "", false, false, false, .OpenAbout)
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Right-click context menu overlay positioned cleanly at cursor (clamped to window bounds)
+    if !(s.context_menu is .None) {
+        let win_w = if v.width() > 300.0 { v.width() } else { 1280.0 }
+        let win_h = if v.height() > 300.0 { v.height() } else { 800.0 }
+        let menu_w: f32 = 224.0
+        let est_h: f32 = match s.context_menu {
+            .Canvas => 355.0
+            .Source => 365.0
+            .Scene => 185.0
+            .Mixer { .. } => 130.0
+            .None => 160.0
+        }
+        let px = if s.ctx_x + menu_w > win_w - 8.0 { win_w - menu_w - 8.0 } else { s.ctx_x }
+        let cx = if px < 6.0 { 6.0 } else { px }
+        let py = if s.ctx_y + est_h > win_h - 8.0 { win_h - est_h - 8.0 } else { s.ctx_y }
+        let cy = if py < 30.0 { 30.0 } else { py }
+
+        let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true })
+        v.stack("ctx_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
+            v.button_box("ctx_dismiss", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), .CloseMenus)
+
+            v.col("ctx_pos", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: cx, top: cy, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                let panel_st = v.style(ui.Style {
+                    overlay: true
+                    blocks_input: true
+                    bg: .Some(col_menu_bg())
+                    border: .Some(col_border())
+                    border_w: 1.0
+                    radius: 4.0
+                    pad: ui.Insets.all(4.0)
+                    shadow_blur: 14.0
+                    shadow_dy: 4.0
+                    shadow_alpha: 0.45
+                })
+                v.col("ctx_panel", ui.Box { w: .Fixed { pt: menu_w }, h: .Hug, gap: 1.0, style: panel_st }) { mut v =>
+                    match s.context_menu {
+                        .Canvas => {
+                            menu_row(mut v, "cx_dsp", "Add Display Capture...", "", false, false, false, .OpenAddSourceKind { kind: .DisplayCapture })
+                            menu_row(mut v, "cx_win", "Add Window Capture...", "", false, false, false, .OpenAddSourceKind { kind: .WindowCapture })
+                            menu_row(mut v, "cx_add", "Add Source...", "", false, false, false, .OpenAddSource)
+                            menu_sep(mut v, "s1")
+                            menu_row(mut v, "cx_tr", "Edit Transform...", "Ctrl+E", false, false, false, .OpenEditTransform)
+                            menu_row(mut v, "cx_fit", "Fit to screen", "Ctrl+F", false, false, false, .FitToScreen)
+                            menu_row(mut v, "cx_str", "Stretch to screen", "Ctrl+S", false, false, false, .StretchToScreen)
+                            menu_row(mut v, "cx_ctr", "Center to screen", "Ctrl+D", false, false, false, .CenterToScreen)
+                            menu_row(mut v, "cx_rst", "Reset Transform", "Ctrl+R", false, false, false, .ResetTransform)
+                            menu_sep(mut v, "s2")
+                            menu_row(mut v, "cx_top", "Order: Move to Top", "", false, false, false, .MoveSourceEdge { to_top: true })
+                            menu_row(mut v, "cx_bot", "Order: Move to Bottom", "", false, false, false, .MoveSourceEdge { to_top: false })
+                            menu_sep(mut v, "s3")
+                            menu_row(mut v, "cx_flt", "Filters", "", false, false, false, .OpenSourceFilters)
+                            menu_row(mut v, "cx_prp", "Properties", "", false, false, false, .OpenSourceProps)
+                            menu_row(mut v, "cx_rem", "Remove", "Del", false, false, true, .DeleteSelectedSource)
+                        }
+                        .Scene => {
+                            menu_row(mut v, "cs_add", "Add Scene", "", false, false, false, .AddScene)
+                            menu_row(mut v, "cs_dup", "Duplicate", "", false, false, false, .DuplicateScene)
+                            menu_row(mut v, "cs_ren", "Rename", "", false, false, false, .OpenRename { target: .Scene })
+                            menu_sep(mut v, "s1")
+                            menu_row(mut v, "cs_up", "Move Up", "", false, false, false, .MoveScene { up: true })
+                            menu_row(mut v, "cs_dn", "Move Down", "", false, false, false, .MoveScene { up: false })
+                            menu_sep(mut v, "s2")
+                            menu_row(mut v, "cs_rem", "Remove", "Del", false, false, true, .RemoveScene)
+                        }
+                        .Source => {
+                            menu_row(mut v, "cr_dsp", "Add Display Capture...", "", false, false, false, .OpenAddSourceKind { kind: .DisplayCapture })
+                            menu_row(mut v, "cr_win", "Add Window Capture...", "", false, false, false, .OpenAddSourceKind { kind: .WindowCapture })
+                            menu_row(mut v, "cr_aud", "Add Audio Capture...", "", false, false, false, .OpenAddSourceKind { kind: .AudioInputCapture })
+                            menu_row(mut v, "cr_add", "Add Other Source...", "", false, false, false, .OpenAddSource)
+                            menu_sep(mut v, "s0")
+                            menu_row(mut v, "cr_cpy", "Copy", "Ctrl+C", false, false, false, .CopySelectedSource)
+                            menu_row(mut v, "cr_pst", "Paste (Duplicate)", "Ctrl+V", false, false, false, .PasteSource)
+                            menu_row(mut v, "cr_ren", "Rename", "", false, false, false, .OpenRename { target: .Source })
+                            menu_sep(mut v, "s1")
+                            menu_row(mut v, "cr_tr", "Edit Transform...", "Ctrl+E", false, false, false, .OpenEditTransform)
+                            menu_row(mut v, "cr_top", "Move to Top", "", false, false, false, .MoveSourceEdge { to_top: true })
+                            menu_row(mut v, "cr_bot", "Move to Bottom", "", false, false, false, .MoveSourceEdge { to_top: false })
+                            menu_sep(mut v, "s2")
+                            menu_row(mut v, "cr_flt", "Filters", "", false, false, false, .OpenSourceFilters)
+                            menu_row(mut v, "cr_prp", "Properties", "", false, false, false, .OpenSourceProps)
+                            menu_row(mut v, "cr_rem", "Remove", "Del", false, false, true, .DeleteSelectedSource)
+                        }
+                        .Mixer { bus_id } => {
+                            let b1 = bus_id.clone()
+                            let b2 = bus_id.clone()
+                            let b3 = bus_id.clone()
+                            menu_row(mut v, "cm_mut", "Toggle Mute", "", false, false, false, .ToggleBusMute { id: b1 })
+                            menu_row(mut v, "cm_mon", "Cycle Monitoring", "", false, false, false, .CycleBusMonitorMode { id: b2 })
+                            menu_row(mut v, "cm_mno", "Toggle Mono", "", false, false, false, .ToggleBusMono { id: b3 })
+                            menu_sep(mut v, "s1")
+                            menu_row(mut v, "cm_aap", "Advanced Audio Properties", "", false, false, false, .OpenAdvancedAudio)
+                        }
+                        .None => {}
+                    }
+                }
+            }
+        }
+    }
+}

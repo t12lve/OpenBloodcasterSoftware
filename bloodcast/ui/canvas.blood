@@ -1,0 +1,627 @@
+/// Interactive 16:9 OBS Studio broadcast canvas with direct click-to-select,
+/// drag-to-move, drag-corner-to-resize, 8-handle OBS bounding box, Studio Mode T-Bar,
+/// and Multiview scene grid.
+namespace bloodcast_ui
+
+priv fn min_f32(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+priv fn max_f32(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+priv fn format_countdown(secs: u64) -> str {
+    let m = secs / 60
+    let s = secs % 60
+    let ms = if m < 10 { "0${m}" } else { "${m}" }
+    let ss = if s < 10 { "0${s}" } else { "${s}" }
+    "${ms}:${ss}"
+}
+
+priv fn paint_smpte_bars(mut v: ui.View<Msg>, rx: f32, ry: f32, rw: f32, rh: f32, alpha: f32) {
+    let colors: [u32; 7] = [
+        0xC0C0C0u32
+        0xC0C000u32
+        0x00C0C0u32
+        0x00C000u32
+        0xC000C0u32
+        0xC00000u32
+        0x0000C0u32
+    ]
+    let bw = rw / 7.0
+    let bar_h = rh * 0.68
+    for i in 0..7 {
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(rx + i.to_f32() * bw, ry, bw + 0.5, bar_h)
+            fill: ui.Color.from_rgb(colors[i], alpha * 0.32)
+        })
+    }
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(rx, ry + bar_h, rw, rh - bar_h)
+        fill: ui.Color.from_rgb(0x0E1118u32, alpha * 0.92)
+    })
+}
+
+priv fn paint_source_layer(
+    mut v: ui.View<Msg>,
+    s: StudioState,
+    src: bloodcast_core.SceneSource,
+    ox: f32,
+    oy: f32,
+    vp_w: f32,
+    vp_h: f32,
+    depth: u64,
+) {
+    if src.kind.is_audio_only() { return }
+    let sx = vp_w / 1920.0
+    let sy = vp_h / 1080.0
+    let crop_l = src.transform.crop_left.to_f32() * sx
+    let crop_r = src.transform.crop_right.to_f32() * sx
+    let crop_t = src.transform.crop_top.to_f32() * sy
+    let crop_b = src.transform.crop_bottom.to_f32() * sy
+    let rx = ox + src.transform.x.to_f32() * sx + crop_l
+    let ry = oy + src.transform.y.to_f32() * sy + crop_t
+    let rw = max_f32(8.0, src.transform.width.to_f32() * sx - crop_l - crop_r)
+    let rh = max_f32(8.0, src.transform.height.to_f32() * sy - crop_t - crop_b)
+    let alpha = src.transform.opacity_pct.to_f32() / 100.0
+    let r = ui.Rect.new(rx, ry, rw, rh)
+
+    match src.kind {
+        .ColorMatte => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(src.color_hex, alpha)
+            })
+        }
+        .TextFreeType => {
+            let body = if src.headline.is_empty() { src.name } else { src.headline }
+            let pt = max_f32(10.0, src.font_size_pt.to_f32() * sy)
+            let _ = v.paint_text(body, ui.PaintText {
+                at: ui.Rect.new(rx + 4.0, ry + max_f32(2.0, (rh - pt) * 0.35), max_f32(16.0, rw - 8.0), max_f32(16.0, rh - 4.0))
+                color: ui.Color.from_rgb(src.color_hex, alpha)
+                font: font_bold(pt)
+            })
+        }
+        .DisplayCapture => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x11151Fu32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x2F384Cu32, alpha)
+            })
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(rx, ry, rw, min_f32(22.0, rh * 0.12))
+                fill: ui.Color.from_rgb(0x1B2130u32, alpha)
+            })
+            let path = if src.media_path.is_empty() { "Display Capture (PipeWire / DXGI)" } else { src.media_path }
+            let _ = v.paint_text("${src.name}  [${path}]", ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + 4.0, max_f32(20.0, rw - 16.0), 16.0)
+                color: ui.Color.from_rgb(0xD8DEE9u32, alpha)
+                font: font_mono(10.0)
+            })
+            let cur_txt = if src.capture_cursor { "Cursor: On" } else { "Cursor: Off" }
+            let _ = v.paint_text("${src.transform.width}x${src.transform.height}  ${cur_txt}", ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + rh - 20.0, max_f32(20.0, rw - 16.0), 14.0)
+                color: ui.Color.from_rgb(0x7A8294u32, alpha)
+                font: font_mono(9.5)
+            })
+        }
+        .WindowCapture => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x141926u32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x3B4761u32, alpha)
+            })
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(rx, ry, rw, min_f32(20.0, rh * 0.12))
+                fill: ui.Color.from_rgb(0x22293Au32, alpha)
+            })
+            let target = if src.media_path.is_empty() { src.name } else { src.media_path }
+            let _ = v.paint_text(target, ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + 4.0, max_f32(20.0, rw - 16.0), 14.0)
+                color: ui.Color.from_rgb(0xE2E8F0u32, alpha)
+                font: font_mono(9.5)
+            })
+        }
+        .GameCapture => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x0E121Bu32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x364158u32, alpha)
+            })
+            let _ = v.paint_text("Game Capture · ${src.name}", ui.PaintText {
+                at: ui.Rect.new(rx + 10.0, ry + rh * 0.45, max_f32(20.0, rw - 20.0), 18.0)
+                color: ui.Color.from_rgb(0xA6AEBCu32, alpha)
+                font: font_mono_center(11.0)
+            })
+        }
+        .VideoCaptureDevice => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x10131Bu32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x343D52u32, alpha)
+            })
+            paint_smpte_bars(mut v, rx + 1.0, ry + 1.0, max_f32(4.0, rw - 2.0), max_f32(4.0, rh - 2.0), alpha)
+            let dev = if src.media_path.is_empty() { "/dev/video0" } else { src.media_path }
+            let _ = v.paint_text("${src.name} (${dev})", ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + rh - 20.0, max_f32(20.0, rw - 16.0), 14.0)
+                color: ui.Color.from_rgb(0xE2E8F0u32, alpha)
+                font: font_mono(9.5)
+            })
+        }
+        .CameraFeed => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x10131Bu32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x343D52u32, alpha)
+            })
+            paint_smpte_bars(mut v, rx + 1.0, ry + 1.0, max_f32(4.0, rw - 2.0), max_f32(4.0, rh - 2.0), alpha)
+            let _ = v.paint_text(src.name, ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + rh - 20.0, max_f32(20.0, rw - 16.0), 14.0)
+                color: ui.Color.from_rgb(0xE2E8F0u32, alpha)
+                font: font_mono(9.5)
+            })
+        }
+        .BrowserSource => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x151A24u32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x3A4660u32, alpha)
+            })
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(rx, ry, rw, min_f32(20.0, rh * 0.14))
+                fill: ui.Color.from_rgb(0x212735u32, alpha)
+            })
+            let url = if src.media_path.is_empty() { "https://obsproject.com/browser-source" } else { src.media_path }
+            let _ = v.paint_text(url, ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + 4.0, max_f32(20.0, rw - 16.0), 14.0)
+                color: ui.Color.from_rgb(0x93C5FDu32, alpha)
+                font: font_mono(9.5)
+            })
+        }
+        .ImageSource => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x171B24u32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x384152u32, alpha)
+            })
+            let path = if src.media_path.is_empty() { "No image selected" } else { src.media_path }
+            let _ = v.paint_text("${src.name}\n${path}", ui.PaintText {
+                at: ui.Rect.new(rx + 10.0, ry + rh * 0.42, max_f32(20.0, rw - 20.0), 32.0)
+                color: ui.Color.from_rgb(0xCBD5E1u32, alpha)
+                font: font_mono_center(10.0)
+            })
+        }
+        .ImageBackdrop => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x141822u32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x2D3546u32, alpha)
+            })
+        }
+        .ImageSlideShow => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x171C27u32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x384152u32, alpha)
+            })
+            let slide_idx = ((s.tick_count / 12) % 4) + 1
+            let _ = v.paint_text("Slide Show · Slide ${slide_idx}/4", ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + rh * 0.45, max_f32(20.0, rw - 16.0), 16.0)
+                color: ui.Color.from_rgb(0xCBD5E1u32, alpha)
+                font: font_mono_center(10.5)
+            })
+        }
+        .MediaSource => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x11151Eu32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x343F54u32, alpha)
+            })
+            let path = if src.media_path.is_empty() { "media.mkv" } else { src.media_path }
+            let lp = if src.loop_media { "Loop" } else { "Once" }
+            let _ = v.paint_text("Media: ${path} (${lp})", ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + rh * 0.45, max_f32(20.0, rw - 16.0), 16.0)
+                color: ui.Color.from_rgb(0xCBD5E1u32, alpha)
+                font: font_mono_center(10.0)
+            })
+        }
+        .NestedScene => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x0A0C10u32, alpha)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x3B4A68u32, alpha)
+            })
+            if depth < 2 && !src.target_scene_id.is_empty() {
+                for sc in s.scenes {
+                    if sc.id == src.target_scene_id {
+                        for child in sc.sources {
+                            if child.visible {
+                                paint_source_layer(mut v, s, child, rx, ry, rw, rh, depth + 1)
+                            }
+                        }
+                    }
+                }
+            } else {
+                let _ = v.paint_text("Nested Scene · ${src.name}", ui.PaintText {
+                    at: ui.Rect.new(rx + 8.0, ry + rh * 0.45, max_f32(20.0, rw - 16.0), 16.0)
+                    color: ui.Color.from_rgb(0x94A3B8u32, alpha)
+                    font: font_mono_center(10.0)
+                })
+            }
+        }
+        .SourceGroup => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x181D29u32, alpha * 0.45)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x4B5773u32, alpha)
+            })
+            let _ = v.paint_text("Group: ${src.name}", ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + 6.0, max_f32(20.0, rw - 16.0), 14.0)
+                color: ui.Color.from_rgb(0xB4BAC7u32, alpha)
+                font: font_mono(9.5)
+            })
+        }
+        .CountdownClock => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x0E121Bu32, alpha * 0.90)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x2B3446u32, alpha)
+            })
+            let clock_pt = max_f32(16.0, min_f32(40.0, rh * 0.40))
+            let _ = v.paint_text(format_countdown(s.countdown_secs), ui.PaintText {
+                at: ui.Rect.new(rx + 8.0, ry + rh * 0.30, max_f32(16.0, rw - 16.0), clock_pt + 6.0)
+                color: ui.Color.from_rgb(0xF8FAFCu32, alpha)
+                font: font_mono_center(clock_pt)
+            })
+        }
+        .AudioVisualizer => {
+            let _ = v.paint_rect(ui.PaintRect { at: r, fill: ui.Color.from_rgb(0x0D1119u32, alpha * 0.78) })
+            let bars: u64 = 20
+            let gap: f32 = 3.0
+            let bw = max_f32(2.0, (rw - 10.0 - gap * (bars - 1).to_f32()) / bars.to_f32())
+            for i in 0..bars {
+                let p = (i * 7 + s.tick_count * 3) % 12
+                let hf: f32 = if p < 4 { 0.35 + p.to_f32() * 0.14 } else if p < 8 { 0.85 - (p - 4).to_f32() * 0.12 } else { 0.40 + (p - 8).to_f32() * 0.10 }
+                let bh = max_f32(3.0, (rh - 8.0) * hf)
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(rx + 5.0 + i.to_f32() * (bw + gap), ry + rh - 4.0 - bh, bw, bh)
+                    fill: ui.Color.from_rgb(0x3C6EF2u32, alpha)
+                })
+            }
+        }
+        .GridOverlay => {
+            let gap: f32 = 4.0
+            let cw = max_f32(10.0, (rw - gap) * 0.5)
+            let ch = max_f32(10.0, (rh - gap) * 0.5)
+            for idx in 0..4 {
+                let gx = if (idx % 2) == 0 { rx } else { rx + cw + gap }
+                let gy = if idx < 2 { ry } else { ry + ch + gap }
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(gx, gy, cw, ch)
+                    fill: ui.Color.from_rgb(0x161B26u32, alpha)
+                    border_w: 1.0
+                    border_color: ui.Color.from_rgb(0x343D52u32, alpha)
+                })
+            }
+        }
+        .LowerThird => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: r
+                fill: ui.Color.from_rgb(0x10141Eu32, alpha * 0.94)
+                border_w: 1.0
+                border_color: ui.Color.from_rgb(0x2D3648u32, alpha)
+            })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx + 1.0, ry + 1.0, 4.0, max_f32(4.0, rh - 2.0)), fill: col_live() })
+            let title = if src.headline.is_empty() { src.name } else { src.headline }
+            let h_pt = max_f32(8.5, min_f32(14.0, rh * 0.40))
+            let _ = v.paint_text(title, ui.PaintText {
+                at: ui.Rect.new(rx + 12.0, ry + max_f32(2.0, (rh - h_pt) * 0.35), max_f32(20.0, rw - 20.0), max_f32(12.0, rh - 4.0))
+                color: ui.Color.from_rgb(0xF8FAFCu32, alpha)
+                font: font_bold(h_pt)
+            })
+        }
+        .AudioInputCapture => {}
+        .AudioOutputCapture => {}
+    }
+}
+
+priv fn paint_obs_bounding_box(mut v: ui.View<Msg>, src: bloodcast_core.SceneSource, vp_w: f32, vp_h: f32) {
+    if src.kind.is_audio_only() { return }
+    let sx = vp_w / 1920.0
+    let sy = vp_h / 1080.0
+    let cl = src.transform.crop_left.to_f32() * sx
+    let cr = src.transform.crop_right.to_f32() * sx
+    let ct = src.transform.crop_top.to_f32() * sy
+    let cb = src.transform.crop_bottom.to_f32() * sy
+    let rx = src.transform.x.to_f32() * sx + cl
+    let ry = src.transform.y.to_f32() * sy + ct
+    let rw = max_f32(8.0, src.transform.width.to_f32() * sx - cl - cr)
+    let rh = max_f32(8.0, src.transform.height.to_f32() * sy - ct - cb)
+    let has_crop = src.transform.crop_left > 0 || src.transform.crop_right > 0 || src.transform.crop_top > 0 || src.transform.crop_bottom > 0
+    let outline = if src.locked { col_text_muted() } else if has_crop { col_crop() } else { col_live_hover() }
+
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(rx, ry, rw, rh)
+        fill: ui.Color.clear()
+        border_w: 1.5
+        border_color: outline
+    })
+
+    // Authentic OBS 8 handles (4 corners + 4 edge midpoints)
+    if !src.locked {
+        let hs: f32 = 7.0
+        let h2 = hs * 0.5
+        let mx = rx + rw * 0.5
+        let my = ry + rh * 0.5
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx - h2, ry - h2, hs, hs), fill: outline })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mx - h2, ry - h2, hs, hs), fill: outline })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx + rw - h2, ry - h2, hs, hs), fill: outline })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx - h2, my - h2, hs, hs), fill: outline })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx + rw - h2, my - h2, hs, hs), fill: outline })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx - h2, ry + rh - h2, hs, hs), fill: outline })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mx - h2, ry + rh - h2, hs, hs), fill: outline })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx + rw - h2, ry + rh - h2, hs, hs), fill: outline })
+    }
+}
+
+priv fn draw_viewport_frame(
+    mut v: ui.View<Msg>,
+    s: StudioState,
+    key: str,
+    header_label: str,
+    scene: bloodcast_core.BroadcastScene,
+    vp_w: f32,
+    vp_h: f32,
+    interactive: bool,
+    live_outline: bool,
+    blacked_out: bool,
+) {
+    v.col(key, ui.Box { w: .Fixed { pt: vp_w }, h: .Hug, gap: 3.0 }) { mut v =>
+        if !header_label.is_empty() {
+            v.row("hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("label", header_label, v.style(style_heading(11.0, col_text_secondary())))
+                v.text("scname", scene.name, v.style(style_mono(10.0, col_text_muted())))
+            }
+        }
+        let border_col = if live_outline { col_live() } else { col_border() }
+        let frame_st = v.style(ui.Style {
+            bg: .Some(col_canvas_black())
+            border: .Some(border_col)
+            border_w: 1.0
+            clip_children: true
+        })
+        v.stack("surface", ui.Box { w: .Fixed { pt: vp_w }, h: .Fixed { pt: vp_h }, style: frame_st }) { mut v =>
+            if blacked_out {
+                v.col("blackout", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, vp_w, vp_h), fill: col_canvas_black() })
+                    let _ = v.paint_text("FADE TO BLACK", ui.PaintText {
+                        at: ui.Rect.new(0.0, vp_h * 0.46, vp_w, 22.0)
+                        color: col_text_muted()
+                        font: font_mono_center(12.0)
+                    })
+                }
+            } else {
+                let max_z: u64 = 0
+                for src in scene.sources {
+                    if src.transform.z_index > max_z { max_z = src.transform.z_index }
+                }
+                let z: u64 = 0
+                while z <= max_z {
+                    for src in scene.sources {
+                        if src.visible && src.transform.z_index == z {
+                            let cap_opt = s.capture_tex_for(src.id)
+                            if (src.kind == .DisplayCapture || src.kind == .WindowCapture) && cap_opt is .Some(tex) && !tex.image_id.is_none() {
+                                let sx = vp_w / 1920.0
+                                let sy = vp_h / 1080.0
+                                let cl = src.transform.crop_left.to_f32() * sx
+                                let cr = src.transform.crop_right.to_f32() * sx
+                                let ct = src.transform.crop_top.to_f32() * sy
+                                let cb = src.transform.crop_bottom.to_f32() * sy
+                                let rx = src.transform.x.to_f32() * sx + cl
+                                let ry = src.transform.y.to_f32() * sy + ct
+                                let rw = max_f32(8.0, src.transform.width.to_f32() * sx - cl - cr)
+                                let rh = max_f32(8.0, src.transform.height.to_f32() * sy - ct - cb)
+                                let pad_l = if rx < 0.0 { 0.0 } else { rx }
+                                let pad_t = if ry < 0.0 { 0.0 } else { ry }
+                                v.col("cap_${src.id}", ui.Box {
+                                    w: .Fill
+                                    h: .Fill
+                                    pad: ui.Insets { left: pad_l, top: pad_t, right: 0.0, bottom: 0.0, specified: true }
+                                }) { mut v =>
+                                    v.decorative()
+                                    let img_st = v.style(ui.Style { opacity: src.transform.opacity_pct.to_f32() / 100.0 })
+                                    v.image_styled("img", ui.Size { w: rw, h: rh }, tex.image_id, img_st)
+                                }
+                            } else {
+                                v.col("lyr_${src.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                    v.decorative()
+                                    paint_source_layer(mut v, s, src, 0.0, 0.0, vp_w, vp_h, 0)
+                                }
+                            }
+                        }
+                    }
+                    z += 1
+                }
+                if interactive && s.selected_source_ids.len() > 0 {
+                    v.col("sel_boxes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.decorative()
+                        for src in scene.sources {
+                            if src.visible && s.is_source_selected(src.id) {
+                                paint_obs_bounding_box(mut v, src, vp_w, vp_h)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if interactive {
+            let cw = vp_w
+            let ch = vp_h
+            v.on_drag { ev =>
+                let sx = if cw > 1.0 { 1920.0 / cw } else { 1.0 }
+                let sy = if ch > 1.0 { 1080.0 / ch } else { 1.0 }
+                match ev.kind {
+                    .Start => {
+                        let cx = ((ev.start_x - ev.rect.x) * sx).to_i64()
+                        let cy = ((ev.start_y - ev.rect.y) * sy).to_i64()
+                        .Some(.CanvasDragStart { cx, cy })
+                    }
+                    .Move => {
+                        let dcx = ((ev.x - ev.start_x) * sx).to_i64()
+                        let dcy = ((ev.y - ev.start_y) * sy).to_i64()
+                        .Some(.CanvasDragMove { dcx, dcy })
+                    }
+                    .End => .Some(.CanvasDragEnd)
+                    .Cancel => .Some(.CanvasDragEnd)
+                }
+            }
+            v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+                match ev.kind {
+                    .Down { button: .Right, .. } => .Send(.OpenContextMenu { menu: .Canvas, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y })
+                    _ => .Pass
+                }
+            }
+        }
+    }
+}
+
+/// Draws the center OBS broadcast stage: Single Canvas, Studio Mode (Preview | T-Bar | Program),
+/// or Multiview (Preview/Program + clickable scene tiles).
+pub fn draw_stage(s: StudioState, mut v: ui.View<Msg>) {
+    let win_w = max_f32(640.0, v.width())
+    let win_h = max_f32(480.0, v.height())
+    let compact = win_w < 1160.0
+    let docks_any = s.show_dock_scenes || s.show_dock_sources || s.show_dock_mixer || s.show_dock_transitions || s.show_dock_controls || s.show_dock_stats
+    let dock_h: f32 = if !docks_any { 0.0 } else if compact { 352.0 } else { 264.0 }
+    let tb_h: f32 = if s.show_source_toolbar { 32.0 } else { 0.0 }
+    let sb_h: f32 = if s.show_status_bar { 24.0 } else { 0.0 }
+    let avail_w = max_f32(360.0, win_w - 28.0)
+    let avail_h = max_f32(160.0, win_h - 36.0 - dock_h - tb_h - sb_h)
+
+    let stage_st = v.style(ui.Style {
+        bg: .Some(col_stage_well())
+        pad: ui.Insets.xy(10.0, 6.0)
+        clip_children: true
+    })
+
+    v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceAround, style: stage_st }) { mut v =>
+        if s.multiview_mode {
+            let half_w = max_f32(200.0, (avail_w - 24.0) * 0.5)
+            let top_h = max_f32(100.0, min_f32((avail_h - 36.0) * 0.55, half_w * 9.0 / 16.0))
+            let top_w = top_h * 16.0 / 9.0
+            v.col("mv_root", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                v.row("mv_top", ui.Box { w: .Hug, h: .Hug, gap: 12.0 }) { mut v =>
+                    if s.preview_scene() is .Some(prev_sc) {
+                        draw_viewport_frame(mut v, s, "mv_prev", "Preview", prev_sc, top_w, top_h, false, false, false)
+                    }
+                    if s.program_scene() is .Some(prog_sc) {
+                        draw_viewport_frame(mut v, s, "mv_prog", "Program", prog_sc, top_w, top_h, false, true, s.fade_to_black)
+                    }
+                }
+                v.row("mv_scenes", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                    let tile_count = if s.scenes.len() > 4 { 4u64 } else { s.scenes.len() }
+                    let tw = max_f32(120.0, min_f32(200.0, (avail_w - 40.0) / 4.0))
+                    let th = tw * 9.0 / 16.0
+                    for i in 0..tile_count {
+                        if s.scenes.get_cloned(i) is .Some(sc) {
+                            let is_pgm = i == s.program_idx
+                            let border_c = if is_pgm { col_live() } else if i == s.preview_idx { col_ok() } else { col_border() }
+                            let tile_st = v.style(ui.Style {
+                                bg: .Some(col_canvas_black())
+                                border: .Some(border_c)
+                                border_w: if is_pgm { 2.0 } else { 1.0 }
+                                pad: ui.Insets.all(4.0)
+                            })
+                            v.col("mvt_${i}", ui.Box { w: .Fixed { pt: tw }, h: .Fixed { pt: th }, justify: .SpaceBetween, style: tile_st }) { mut v =>
+                                v.text("idx", "${i + 1}", v.style(style_mono(9.5, col_text_muted())))
+                                v.text("nm", sc.name, v.style(style_heading(10.5, col_text())))
+                            }
+                            v.on_click(.SelectScene { idx: i })
+                        }
+                    }
+                }
+            }
+        } else if s.studio_mode {
+            let half_w = max_f32(190.0, (avail_w - 160.0) * 0.5)
+            let vp_h = max_f32(110.0, min_f32(avail_h - 24.0, half_w * 9.0 / 16.0))
+            let vp_w = vp_h * 16.0 / 9.0
+
+            v.row("dual", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                if s.preview_scene() is .Some(prev_sc) {
+                    draw_viewport_frame(mut v, s, "preview", "Preview", prev_sc, vp_w, vp_h, true, false, false)
+                }
+
+                // Authentic OBS Studio Mode Center Rail: Transition + Quick Transitions + T-Bar
+                v.col("mid_rail", ui.Box { w: .Fixed { pt: 124.0 }, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.button_box("transition_now", "Transition", .Fill, .Fixed { pt: 30.0 }, v.style(style_primary_btn(false)), .TriggerTransition)
+                    v.text("tr_lbl", "${transition_label(s.transition_kind)} (${s.transition_ms} ms)", v.style(style_mono(9.5, col_text_secondary())))
+                    v.button_box("qt_cut", "Cut", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(false)), .QuickTransition { kind: .Cut })
+                    v.button_box("qt_fade", "Fade", .Fill, .Fixed { pt: 24.0 }, v.style(style_tool_btn(false)), .QuickTransition { kind: .Fade })
+                    v.button_box("qt_ftb", "Fade to Black", .Fill, .Fixed { pt: 24.0 }, v.style(style_control_btn(s.fade_to_black, col_live(), col_live_soft(), col_text())), .ToggleFadeToBlack)
+                    v.text("tb_lbl", "T-Bar ${s.tbar_pct}%", v.style(style_mono(10.0, col_text_muted())))
+                    let tfrac = (if s.tbar_pct > 100 { 100u64 } else { s.tbar_pct }).to_f32() / 100.0
+                    let tbar_w: f32 = 118.0
+                    let th_w: f32 = 12.0
+                    let th_x = (tbar_w - th_w) * tfrac
+                    v.col("tbar", ui.Box { w: .Fixed { pt: tbar_w }, h: .Fixed { pt: 18.0 } }) { mut v =>
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.0, tbar_w, 4.0), fill: ui.Color.from_rgb(0x161922u32, 1.0), radius: 2.0 })
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.0, th_x + 6.0, 4.0), fill: col_accent(), radius: 2.0 })
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(th_x, 2.0, th_w, 14.0), fill: ui.Color.from_rgb(0xD8DEE9u32, 1.0), radius: 2.0, border_w: 1.0, border_color: ui.Color.from_rgb(0x181B22u32, 1.0) })
+                    }
+                    v.on_drag { ev =>
+                        match ev.kind {
+                            .Start => {
+                                let rel = (ev.start_x - ev.rect.x) / tbar_w
+                                let cl = if rel < 0.0 { 0.0 } else if rel > 1.0 { 1.0 } else { rel }
+                                .Some(.SetTbar { pct: (cl * 100.0 + 0.5).to_u64() })
+                            }
+                            .Move => {
+                                let rel = (ev.x - ev.rect.x) / tbar_w
+                                let cl = if rel < 0.0 { 0.0 } else if rel > 1.0 { 1.0 } else { rel }
+                                .Some(.SetTbar { pct: (cl * 100.0 + 0.5).to_u64() })
+                            }
+                            _ => .None
+                        }
+                    }
+                }
+
+                if s.program_scene() is .Some(prog_sc) {
+                    draw_viewport_frame(
+                        mut v,
+                        s,
+                        "program",
+                        if s.is_streaming { "Program (Live)" } else { "Program" },
+                        prog_sc,
+                        vp_w,
+                        vp_h,
+                        false,
+                        s.is_streaming,
+                        s.fade_to_black,
+                    )
+                }
+            }
+        } else {
+            let max_w = max_f32(320.0, avail_w - 16.0)
+            let vp_h = max_f32(140.0, min_f32(avail_h - 14.0, max_w * 9.0 / 16.0))
+            let vp_w = vp_h * 16.0 / 9.0
+            if s.program_scene() is .Some(prog_sc) {
+                draw_viewport_frame(mut v, s, "program_single", "", prog_sc, vp_w, vp_h, true, s.is_streaming, s.fade_to_black)
+            }
+        }
+    }
+}
